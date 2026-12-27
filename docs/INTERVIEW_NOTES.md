@@ -1,10 +1,10 @@
 # Interview Notes
 
-**Status:** RepoMind implements GitHub OAuth, public repository and branch browsing, bounded asynchronous indexing, MySQL source chunks, Spring AI Ollama embeddings, Chroma semantic search, and stateless repository Q&A. Q&A additionally requires a locally installed chat-capable Ollama model configured with `REPOMIND_CHAT_MODEL`. Summaries and interview generation remain planned.
+**Status:** AskRepo implements GitHub OAuth, public repository and branch browsing, bounded asynchronous indexing, MySQL source chunks, Spring AI Ollama embeddings, Chroma semantic search, and stateless repository Q&A. Q&A additionally requires a locally installed chat-capable Ollama model configured with `ASKREPO_CHAT_MODEL`. Summaries and interview generation remain planned.
 
 ## 30-second project explanation
 
-RepoMind is a full-stack repository assistant in progress. The React/Vite client talks to a Java 21/Spring Boot modular monolith. Users sign in through GitHub, browse public repositories and branches, queue indexing, search a completed snapshot, and ask natural-language questions about the code. The GitHub authorized client stays in the backend session. A bounded worker filters files, pins content to a commit, creates overlapping line-aware chunks, and stores completed chunks and job metadata in MySQL. Spring AI uses local Ollama models and Chroma to retrieve relevant chunks and generate answers with server-validated file/line citations.
+AskRepo is a full-stack repository assistant in progress. The React/Vite client talks to a Java 21/Spring Boot modular monolith. Users sign in through GitHub, browse public repositories and branches, queue indexing, search a completed snapshot, and ask natural-language questions about the code. The GitHub authorized client stays in the backend session. A bounded worker filters files, pins content to a commit, creates overlapping line-aware chunks, and stores completed chunks and job metadata in MySQL. Spring AI uses local Ollama models and Chroma to retrieve relevant chunks and generate answers with server-validated file/line citations.
 
 ## Why a modular monolith?
 

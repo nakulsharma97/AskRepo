@@ -36,7 +36,7 @@ function App() {
         setCsrf(csrfToken)
         if (session.authenticated) await loadRepositories(0, () => active)
       } catch {
-        if (active) setNotice('RepoMind could not reach the API. Check that the backend is running, then reload.')
+        if (active) setNotice('AskRepo could not reach the API. Check that the backend is running, then reload.')
       } finally {
         if (active) setAuthLoading(false)
       }
@@ -128,7 +128,7 @@ function App() {
                 <button className="button button-primary" type="button" onClick={startSignIn} disabled={authLoading}>
                   <Icon name="github" size={19} /> Sign in with GitHub <Icon name="arrowUpRight" size={15} />
                 </button>
-                <p className="button-note">GitHub authorization stays on the secure RepoMind server session.</p>
+                <p className="button-note">GitHub authorization stays on the secure AskRepo server session.</p>
               </>}
             </div>
             <div className="welcome-art" aria-hidden="true">
@@ -182,7 +182,7 @@ function App() {
             </>}
           </section>
 
-          <footer className="page-footer"><span>RepoMind <span className="footer-dot">·</span> Built to make code feel familiar.</span><span className="footer-status"><span className={`status-dot ${signedIn ? '' : 'muted'}`} />{signedIn ? `Connected as ${user.githubLogin}` : 'Not connected'}</span></footer>
+          <footer className="page-footer"><span>AskRepo <span className="footer-dot">·</span> Built to make code feel familiar.</span><span className="footer-status"><span className={`status-dot ${signedIn ? '' : 'muted'}`} />{signedIn ? `Connected as ${user.githubLogin}` : 'Not connected'}</span></footer>
         </div>
       </main>
     </div>

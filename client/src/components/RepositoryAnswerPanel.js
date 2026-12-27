@@ -17,7 +17,7 @@ export default function RepositoryAnswerPanel({ loading, error, response, reposi
   }
 
   return React.createElement('section', { className: 'repository-answer', 'aria-live': 'polite' },
-    React.createElement('h4', null, 'RepoMind answer'),
+    React.createElement('h4', null, 'AskRepo answer'),
     React.createElement('small', { className: 'answer-snapshot' }, `Indexed snapshot: ${snapshotLabel}`),
     React.createElement('p', { className: 'repository-answer-text' }, response.answer),
     React.createElement('h5', null, 'Supporting source snippets'),

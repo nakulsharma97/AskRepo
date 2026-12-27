@@ -1,6 +1,6 @@
 spring:
   application:
-    name: repomind-api
+    name: askrepo-api
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -51,10 +51,10 @@ management:
 
 info:
   app:
-    name: RepoMind API
+    name: AskRepo API
     milestone: repository-indexing-foundation
 
-repomind:
+askrepo:
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
   ai-service:
     base-url: ${AI_SERVICE_URL:http://localhost:8001}

@@ -36,7 +36,7 @@ def create_app(
     else:
         settings.validate()
 
-    app = FastAPI(title="RepoMind AI Service", version="0.1.0")
+    app = FastAPI(title="AskRepo AI Service", version="0.1.0")
     app.state.settings = settings
     app.state.embedder = embedder or OllamaEmbeddings(settings.ollama_base_url, settings.embedding_model)
     app.state.vector_store = vector_store or ChromaVectorStore(
@@ -52,7 +52,7 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "repomind-ai-service"}
+        return {"status": "ok", "service": "askrepo-ai-service"}
 
     @app.post("/index", response_model=IndexResponse, dependencies=[Depends(require_service_token)])
     def index(request: IndexRequest) -> IndexResponse:

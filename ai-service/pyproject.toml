@@ -1,7 +1,7 @@
 [project]
-name = "repomind-ai-service"
+name = "askrepo-ai-service"
 version = "0.1.0"
-description = "RepoMind RAG service"
+description = "AskRepo RAG service"
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]

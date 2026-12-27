@@ -1,10 +1,10 @@
-# RepoMind Project Specification
+# AskRepo Project Specification
 
 **Status:** Milestone 3B implements the React/Vite dashboard, Spring Boot modular monolith, GitHub OAuth session, public repository/branch listing, asynchronous indexing, MySQL chunks, Spring AI Ollama embeddings, and Chroma semantic retrieval. Chat generation, summaries, and interview generation remain planned.
 
 ## 1. Problem statement
 
-Developers joining an unfamiliar project spend time locating relevant code, tracing relationships between files, and forming a reliable mental model of the system. RepoMind will let a user connect a GitHub identity, select an accessible repository and branch, index eligible code, and ask natural-language questions answered with verifiable file and line references. It will also generate repository summaries and interview questions with suggested, repository-grounded answers.
+Developers joining an unfamiliar project spend time locating relevant code, tracing relationships between files, and forming a reliable mental model of the system. AskRepo will let a user connect a GitHub identity, select an accessible repository and branch, index eligible code, and ask natural-language questions answered with verifiable file and line references. It will also generate repository summaries and interview questions with suggested, repository-grounded answers.
 
 ## 2. Goals and boundaries
 
@@ -60,7 +60,7 @@ Developers joining an unfamiliar project spend time locating relevant code, trac
 - Ensure answer citations are derived from retrieval records; treat repository content as untrusted prompt input.
 - Add unit and integration tests in later implementation milestones; documentation alone does not establish these properties.
 
-The OAuth App requests `read:user` and `public_repo`. The latter permits full access to public repositories, including hooks, while RepoMind only reads repository metadata, branches, and source blobs. Private repository access is not requested. GitHub Apps provide finer-grained read-only permissions and remain a future consideration.
+The OAuth App requests `read:user` and `public_repo`. The latter permits full access to public repositories, including hooks, while AskRepo only reads repository metadata, branches, and source blobs. Private repository access is not requested. GitHub Apps provide finer-grained read-only permissions and remain a future consideration.
 
 ## 6. Planned architecture
 

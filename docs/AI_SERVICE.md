@@ -1,17 +1,15 @@
 # AI Service Contract
 
-**Status:** Design document only. No Python code exists yet. The current RAG pipeline runs inside Spring Boot with Spring AI. This document defines the target Python FastAPI + LangChain service in `ai-service/` and the boundary between it and Spring Boot.
+**Status:** Implemented. Spring Boot routes indexing, search, and questions to the FastAPI + LangChain service in `ai-service/` through `AiServiceClient`. Spring AI and the old MySQL chunk table are removed (V3 drops `code_chunks`). Spring keeps GitHub access, authentication, job ownership checks, context budgeting, citation verification, and all public API responses.
 
-## 1. Current flow (Spring AI, in Spring Boot)
+## 1. Implemented flow
 
-The browser calls only Spring Boot. Spring Boot owns GitHub OAuth, sessions, GitHub access, MySQL, and the public API responses. The AI parts are:
+The browser calls only Spring Boot. Spring Boot owns GitHub OAuth, sessions, GitHub access, MySQL index jobs, and public API responses. The AI parts are:
 
-- **Indexing (`/api/index-jobs`):** Spring fetches files from GitHub, filters and chunks them, and writes `code_chunks` rows to MySQL with `embedding_status = PENDING`.
-- **Lazy embedding (on first search or ask):** `SemanticSearchService.embedPending` reads pending or outdated-format chunks in batches (default 32, max 128). It builds embedding text with `CodeEmbeddingText` (file path, language, detected Java declarations, source). `SpringAiChromaVectorIndex.upsert` sends documents to Chroma through the Spring AI `VectorStore`. Each document has a deterministic ID from `SemanticSearchService.vectorId` and metadata: `githubUserId`, `chunkId`, `repositoryId`, `branch`, `commitSha`, `filePath`, `lineStart`, `lineEnd`, `blobSha`, `contentSha256`. After a batch succeeds, Spring marks those rows `INDEXED` with model marker `<embedding-model>+path-symbol-v1`.
-- **Search:** Spring embeds the question through the same Ollama model. Chroma is queried with `topK` up to 100 and a filter on `githubUserId`, `repositoryId`, and `commitSha`. Spring also runs a bounded MySQL lexical query with the same scope. `CodeChunkSearchRanker` merges and reranks: `0.45 * semantic + 0.20 * sourceTerms + 0.35 * pathTerms + sourceFileBonus`. Snippets, paths, and line ranges are reloaded from MySQL and scope-checked again.
-- **Ask:** `RepositoryQuestionService` uses search results, caps context at 12,000 characters, assigns source IDs `S1`, `S2`, ..., and calls `OllamaAnswerGenerator`. The model returns `answer`, `sourceIds`, and `insufficientEvidence`. Spring drops unknown IDs and builds citations from retrieved metadata. It returns an abstention response when evidence or citations are missing.
-
-The Spring AI pieces to replace are `SpringAiChromaVectorIndex`, the embedding call inside `SemanticSearchService`, and `OllamaAnswerGenerator`. Spring keeps GitHub access, MySQL, the lexical query, context budgeting, citation validation, and all public API responses.
+- **Indexing (`/api/index-jobs`):** Spring fetches files from GitHub, applies the path/content filter, and sends accepted files to `POST /index` in batches of up to 50 files or 5 MB. Spring marks the job `SUCCEEDED` only after all batches succeed. The AI service chunks files, embeds them with Ollama, and upserts them into the `askrepo-code-chunks-ai` Chroma collection with deterministic IDs.
+- **Search:** Spring verifies the caller owns the latest successful job, then calls `POST /search` with user ID, repository ID, commit SHA, question, and limit. The AI service runs vector search plus BM25 keyword search over stored chunks with the same scope filter, then ranks with the ported `CodeChunkSearchRanker` rules. Spring verifies returned commit scope before responding.
+- **Ask:** Spring retrieves scoped context, caps it at 12,000 characters, assigns source IDs `S1`, `S2`, ..., and calls `POST /ask`. The AI service runs scoped retrieval, calls the configured LangChain model with structured output, and returns answer, source IDs, and insufficient-evidence state. Spring verifies returned sources against its retrieved context. Empty retrieval, invalid citations, or abstention returns the insufficient-evidence response.
+- **Service auth:** Spring sends `Authorization: Bearer <AI_SERVICE_API_KEY>` on every AI service call. Timeouts and safe error mapping live in `AiServiceClient`. Old Spring AI adapters, `CodeChunker`, `CodeChunkSearchRanker`, `CodeEmbeddingText`, `OllamaAnswerGenerator`, local Ollama/Chroma guards, and the MySQL chunk entity/repository are removed.
 
 ## 2. Target boundary
 
@@ -61,7 +59,7 @@ All ai-service endpoints require a shared service token.
 
 ## 5. `POST /index`
 
-Accepts source files, chunks them with a port of Spring `CodeChunker` (1-based line ranges, CRLF normalization, overlapping chunks), builds embedding text with a port of `CodeEmbeddingText` (file path, language, Java declarations, source), embeds with Ollama, and upserts into the new Chroma collection (`AI_CHROMA_COLLECTION`, default `repomind-code-chunks-ai`).
+Accepts source files, chunks them with a port of Spring `CodeChunker` (1-based line ranges, CRLF normalization, overlapping chunks), builds embedding text with a port of `CodeEmbeddingText` (file path, language, Java declarations, source), embeds with Ollama, and upserts into the new Chroma collection (`AI_CHROMA_COLLECTION`, default `askrepo-code-chunks-ai`).
 
 ### Request
 
@@ -110,7 +108,7 @@ Chunk sizes come from service config (`INDEX_CHUNK_CHARS` default 1600, `INDEX_C
   "chunkCount": 1,
   "chunks": [
     {
-      "id": "repomind-<sha256>",
+      "id": "askrepo-<sha256>",
       "filePath": "src/Auth.java",
       "blobSha": "blob-sha",
       "chunkIndex": 0,
@@ -165,7 +163,7 @@ Field rules:
   "question": "Where is GitHub OAuth configured?",
   "results": [
     {
-      "id": "repomind-<sha256>",
+      "id": "askrepo-<sha256>",
       "filePath": "src/Auth.java",
       "lineStart": 4,
       "lineEnd": 4,
@@ -228,7 +226,7 @@ Field rules:
   "sources": [
     {
       "sourceId": "S1",
-      "filePath": "backend/src/main/java/com/repomind/config/SecurityConfig.java",
+      "filePath": "backend/src/main/java/com/askrepo/config/SecurityConfig.java",
       "lineStart": 20,
       "lineEnd": 41,
       "branch": "main",
@@ -273,11 +271,11 @@ Spring never forwards raw ai-service bodies to the browser. It maps to the exist
 
 ## 9. Batching
 
-- Spring reads pending chunks in pages of 100 (`findNeedingEmbedding`) and sends them to `/index` in configured batches. `REPOMIND_EMBEDDING_BATCH_SIZE` defaults to 32 and is bounded 1 to 128. ai-service also rejects batches over 128.
-- Spring processes batches sequentially and marks each batch `INDEXED` only after a `200`. If a batch fails, Spring stops, leaves remaining rows `PENDING`, and returns `503 EMBEDDING_SERVICE_UNAVAILABLE`. A later search retries from the pending rows.
-- Deterministic document IDs make re-sending a batch safe. Re-embedding happens automatically when `embeddingModel` or `contextVersion` changes, because Spring compares the stored `embedding_model` marker with `<model>+<contextVersion>`.
-- `/search` candidate limit is bounded 1 to 100; Spring requests `min(100, max(40, resultLimit * 5))`.
-- `/ask` context is capped by Spring at 12,000 characters and 20 items before calling ai-service.
+- Spring sends accepted files to `/index` in batches of up to 50 files or 5 MB per request. The AI service embeds each file's chunks in `AI_EMBEDDING_BATCH_SIZE` groups (default 32, max 128).
+- Spring processes batches sequentially and marks the job `SUCCEEDED` only after every batch returns `200`. If a batch fails, Spring stops and marks the job `FAILED`; a later job starts indexing again.
+- Deterministic vector IDs (`askrepo-<sha256>`) make re-sending a batch safe. Re-running indexing overwrites the same Chroma records instead of duplicating them.
+- `/search` candidate limit is bounded 1 to 100; the AI service requests `min(100, max(40, limit * 5))` candidates internally.
+- `/ask` context is capped at 12,000 characters in both Spring and the AI service.
 
 ## 10. Retries and timeouts
 
@@ -297,12 +295,11 @@ Rules:
 - Log one safe line per failed attempt with endpoint, scope keys (user, repository, commit), code, and duration. Never log snippets, prompts, tokens, or provider keys.
 - No automatic retry at the browser level; the existing UI error messages remain.
 
-## 11. Spring integration points (later phases)
+## 11. Spring integration points (implemented)
 
-When implemented, Spring replaces only these adapters:
-
-- `SemanticVectorIndex` gets an HTTP implementation that calls `/index` and `/search`. `SemanticSearchService` keeps lazy batch selection, MySQL lexical merge, reranking, and scope re-checks.
-- `AnswerGenerator` gets an HTTP implementation that calls `/ask`. `RepositoryQuestionService` keeps context capping and citation validation.
-- `spring-ai-starter-model-ollama` and `spring-ai-starter-vector-store-chroma` are removed from `backend/pom.xml` once both adapters move.
-- Chroma configuration and loopback guards move to ai-service. Spring keeps the local-endpoint policy for the AI service URL.
-- Public controllers, DTOs, and responses do not change.
+- `AiServiceClient` calls `/index`, `/search`, and `/ask` with timeouts and safe error mapping.
+- `IndexJobProcessor` sends accepted files to `/index` in batches and marks a job `SUCCEEDED` only after all batches succeed.
+- `SemanticSearchService` keeps job ownership checks, calls `/search` with user/repository/commit scope, and verifies returned commit scope.
+- `RepositoryQuestionService` keeps context capping and citation verification, and calls `/ask`.
+- Spring AI starters, old Spring AI adapters, local Ollama/Chroma guards, and the MySQL chunk table/repository are removed. `V3__drop_code_chunks_table.sql` drops `code_chunks`.
+- Public controllers, DTOs, and responses are unchanged.

@@ -1,4 +1,4 @@
-# RepoMind AI service
+# AskRepo AI service
 
 FastAPI service for embedding and storing repository code chunks.
 
@@ -19,7 +19,7 @@ uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8001
 
 ## Endpoints
 
-- `GET /health` is public and returns `{"status":"ok","service":"repomind-ai-service"}`.
+- `GET /health` is public and returns `{"status":"ok","service":"askrepo-ai-service"}`.
 - `POST /index` requires `Authorization: Bearer <AI_SERVICE_API_KEY>`. It chunks each
   file with 1-based line ranges, adds path/language/declaration context, embeds the
   chunks with Ollama, and upserts them into the configured Chroma collection.
@@ -40,7 +40,7 @@ uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8001
 | `AI_CONTEXT_VERSION` | `path-symbol-v1` |
 | `CHROMA_HOST` | `localhost` |
 | `CHROMA_PORT` | `8000` |
-| `AI_CHROMA_COLLECTION` | `repomind-code-chunks-ai` |
+| `AI_CHROMA_COLLECTION` | `askrepo-code-chunks-ai` |
 | `AI_EMBEDDING_BATCH_SIZE` | `32` |
 | `INDEX_CHUNK_CHARS` | `1600` |
 | `INDEX_CHUNK_OVERLAP_CHARS` | `200` |

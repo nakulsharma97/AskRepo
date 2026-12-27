@@ -110,7 +110,7 @@ function RepositoryCard({ repository, csrf }) {
     try {
       setAnswerResponse(await askRepository(repository.githubRepositoryId, question.trim(), 6, csrf))
     } catch (requestError) {
-      setAskError(requestError.message || 'RepoMind could not answer this question.')
+      setAskError(requestError.message || 'AskRepo could not answer this question.')
     } finally {
       setAskLoading(false)
     }
@@ -171,7 +171,7 @@ function RepositoryCard({ repository, csrf }) {
           {searchOpen ? 'Close code search' : 'Search indexed code'}
         </button>
         <button className="button button-secondary" type="button" onClick={() => { setAskOpen(open => !open); setAskError('') }}>
-          {askOpen ? 'Close Q&A' : 'Ask RepoMind'}
+          {askOpen ? 'Close Q&A' : 'Ask a question'}
         </button>
       </div>
       {askOpen && <form className="search-panel" onSubmit={submitQuestion}>

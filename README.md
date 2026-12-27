@@ -1,257 +1,466 @@
-# RepoMind
+# AskRepo
 
-RepoMind is an AI-powered GitHub repository assistant in development. It is a modular monolith with a React/Vite client and a Java 21/Spring Boot API backed by MySQL.
+AskRepo helps you understand a public GitHub repository. You sign in with GitHub, pick a repository and branch, index the code, search it, and ask questions. Answers link back to the source files and line ranges that support them.
 
-> **Project status:** Repository Q&A now reuses the implemented GitHub OAuth, public repository browsing, indexing, MySQL chunks, Ollama embeddings, and Chroma semantic retrieval. Q&A generation requires a locally installed Ollama chat model configured with `REPOMIND_CHAT_MODEL`. Summaries, interview generation, and private repository access remain unimplemented.
+## What AskRepo does
 
-## Problem statement
+Main features in the current code:
 
-Understanding an unfamiliar repository requires locating relevant files, connecting code across modules, and learning how the parts work together. RepoMind will let an authorized user select a GitHub repository and branch, index eligible source files, and ask questions whose answers link back to file paths and line ranges. It will also produce repository summaries and interview questions grounded in retrieved repository context.
+- **GitHub sign-in.** Spring Security uses OAuth 2.0 with the `read:user` and `public_repo` scopes. The GitHub token stays in the server-side session and is never sent to the browser.
+- **Public repository browsing.** Lists the signed-in user's public repositories and branches with pagination.
+- **Asynchronous indexing.** Queues an indexing job for a repository branch. The job resolves the branch to a commit SHA, downloads eligible files from GitHub, filters unsafe or generated files, and sends accepted files to the AI service.
+- **Job status and recovery.** Shows job progress, counts, and safe error codes. After a reload, the UI shows the latest job attempt and the latest successful snapshot separately. Interrupted jobs are marked failed on restart.
+- **Vector storage in Chroma.** The AI service chunks files, builds path/language/declaration context, embeds chunks with Ollama, and stores them in a Chroma collection with deterministic IDs. Re-running indexing does not create duplicate IDs.
+- **Hybrid code search.** Search combines vector search and BM25 keyword search over stored chunks. Every query is filtered by user ID, repository ID, and commit SHA, then ranked by semantic and path/source matches.
+- **Repository Q&A.** Uses the latest successful snapshot, caps context at 12,000 characters, calls a chat model, and returns citations only for sources that match the retrieved context. If there is no evidence, or citations are invalid, it returns an explicit insufficient-evidence response.
+- **Ollama by default, Gemini as an optional chat provider.** Embeddings always use Ollama. Chat can use Ollama or, if explicitly enabled, Gemini.
 
-## Capabilities
-
-- **Implemented:** GitHub OAuth sign-in, session-aware dashboard, current-user endpoint, paginated public repository listing, and branch selection.
-- **Implemented:** Bounded asynchronous indexing jobs for public repositories, source-file filtering, overlapping line-aware chunking, job status, and chunk persistence in MySQL.
-- **Implemented:** Owner-scoped saved index status, including the latest attempt and most recent successful snapshot, so the dashboard retains status after reload and identifies when indexing is needed.
-- **Implemented:** Spring AI embeddings through local Ollama and semantic retrieval through Chroma. Existing chunks are embedded lazily on the first search for a repository's latest completed snapshot. Results include filtered source snippets, file paths, line ranges, scores, and commit SHA.
-- **Implemented:** Search embeddings include each file's path, language, and detected Java declarations. Retrieval merges an owner/repository/commit-filtered Chroma candidate set with bounded MySQL lexical candidates and reranks by semantic relevance, source terms, and file/symbol matches. This helps implementation questions find code when relevant chunks are present.
-- **Implemented:** Repository Q&A retrieves the authenticated user's latest completed snapshot, generates a local Ollama answer from a bounded context, and returns citations mapped to verified source paths and line ranges. Answers without valid supporting source IDs abstain.
-- **Planned:** Repository summaries and interview practice with source references.
-- OAuth profiles, repository cards, conversations, and GitHub credentials are not persisted in MySQL; index jobs and source chunks are.
-
-OAuth sessions and authorized clients are held in the backend's in-memory servlet session; user profiles and repository results are not persisted in MySQL. Index jobs and eligible source chunks are stored in MySQL. This milestone is single-instance until shared session storage and coordinated job scheduling are configured.
+Not implemented in the current code: repository summaries, interview questions, private repositories, saved conversations, and conversation history. The UI shows "Conversations" as disabled.
 
 ## Architecture
 
-The system is a modular monolith with clear package boundaries. The frontend calls a same-origin Spring API. Spring services coordinate GitHub access, indexing, retrieval, AI provider integration, and persistence. MySQL is the source of truth for application metadata; a compatible vector store holds chunk vectors and retrieval metadata.
+AskRepo has three applications:
+
+- **React + Vite client** in `client/`. It calls only Spring Boot through a same-origin proxy.
+- **Spring Boot API** in `backend/`. It owns GitHub OAuth, sessions, GitHub API access, MySQL index jobs, ownership checks, and the public API responses.
+- **Python FastAPI + LangChain service** in `ai-service/`. It owns chunking, embeddings, Chroma storage, hybrid retrieval, and answer generation.
+
+MySQL stores index jobs only. Chunks, vectors, and retrieval metadata live in Chroma.
 
 ```mermaid
 flowchart LR
-  U[User] --> FE[React + Vite]
-  FE -->|Same-origin session cookie| API[Spring Boot modular monolith]
-  API --> AUTH[OAuth + authorization]
+  U[User] --> FE[React + Vite client]
+  FE -->|Same-origin session cookie| API[Spring Boot API]
+  API --> AUTH[GitHub OAuth and session]
   API --> GH[GitHub REST API]
-  API --> IDX[Implemented indexing and chunking]
-  API --> DB[(MySQL jobs and source chunks)]
-  API --> EMB[Spring AI + Ollama embeddings]
-  API --> VS[(Chroma vector store)]
-  API -->|Bounded retrieved context| LLM[Local Ollama chat model]
-  GH --> IDX
-```
-<img width="1901" height="962" alt="image" src="https://github.com/user-attachments/assets/f58345a9-597c-4759-9104-47754e6cff6b" />
-<img width="1917" height="912" alt="image" src="https://github.com/user-attachments/assets/3cae8f6c-352a-44c4-9853-829aac1a2664" />
-<img width="1912" height="970" alt="image" src="https://github.com/user-attachments/assets/a598c2c0-b782-406b-9352-6d60769462ff" />
-<img width="1913" height="957" alt="image" src="https://github.com/user-attachments/assets/cf3c7d2c-7cac-46b7-a8ba-2871f00f339a" />
-<img width="1912" height="966" alt="image" src="https://github.com/user-attachments/assets/321423f0-41ce-4eba-9e6b-7eae85a3b0ff" />
-
-
-
-
-
-
-
-
-See [architecture](docs/ARCHITECTURE.md), [database](docs/DATABASE.md), [API](docs/API.md), [project specification](docs/PROJECT_SPEC.md), and [interview notes](docs/INTERVIEW_NOTES.md).
-
-## Implemented indexing and semantic retrieval workflow
-
-1. The authenticated user requests a branch page or starts indexing with the GitHub repository ID and branch. The server confirms the repository appears in that user's GitHub-visible public repository list and resolves the branch to a commit SHA.
-2. A bounded worker loads the recursive commit tree and public blob contents. Truncated trees are rejected; generated, binary, symlink, submodule, oversized, and likely secret-bearing files are skipped. Configured file, byte, tree, duration, worker, and queue limits bound the work.
-3. The chunker produces bounded overlapping text chunks with 1-based line ranges and repository/user/branch/commit/path/blob metadata. Chunks are persisted to MySQL only when the complete job succeeds. Failure returns a safe code; chunks are never returned by job APIs.
-  4. On a semantic-search request, the backend selects the authenticated user's latest completed snapshot. Pending or prior-format MySQL chunks are sent in bounded batches to Spring AI's Ollama embedding integration and Chroma. Each embedding document includes path, language, and detected Java declarations alongside the source chunk. Stable chunk IDs make re-embedding an upsert; completed batches are marked in MySQL.
-  5. The backend embeds the retrieval query through the same configured embedding model and asks Chroma for an oversampled candidate set using owner, repository, and commit filters. It combines those candidates with bounded MySQL lexical matches, reranks by semantic similarity plus content/path matches (including filename and symbol matches), then checks relational ownership and commit metadata again.
-  6. Repository Q&A reuses those results, caps the context at 12,000 characters, labels each source with an application-generated ID, and sends the question and snippets only to the configured local Ollama chat model. Repository text is untrusted input. The model returns answer text and source IDs; the server discards unknown IDs and creates citations from the retrieved MySQL metadata. No evidence or invalid citations yield an explicit abstention.
-
-
-sequenceDiagram
-  participant User
-  participant API as Spring API
-  participant Embed as Embedding provider
-  participant VS as Vector store
-  participant Ollama as Local Ollama chat model
-  User->>API: POST /api/repositories/{id}/ask
-  API->>Embed: Embed query and any pending chunks
-  Embed-->>API: Query/chunk vectors
-  API->>VS: Search with owner/repo/commit filters
-  VS-->>API: Candidate IDs and scores
-  API->>API: Verify candidates through owned MySQL snapshot
-  API->>Ollama: Question + bounded retrieved snippets
-  Ollama-->>API: Answer + source IDs
-  API->>API: Validate IDs; map citations from MySQL metadata
-  API-->>User: Answer + cited snippets
+  API --> DB[(MySQL: index_jobs)]
+  API -->|Internal HTTP + bearer token| AI[FastAPI + LangChain service]
+  AI --> EMB[Ollama embeddings]
+  AI --> VS[(Chroma collection askrepo-code-chunks-ai)]
+  AI --> CHAT[Ollama chat or Gemini opt-in]
 ```
 
-## Authentication and security summary
+### RAG flow
 
-GitHub login uses Spring Security's server-side OAuth authorization-code flow. The backend exchanges the code, retrieves the GitHub profile, and establishes an HTTP-only, SameSite=Lax session cookie; the authorized client remains in the backend session. The browser never receives the GitHub access token. Unsafe requests use Spring Security CSRF protection. This milestone requests `read:user` and `public_repo` and limits repository browsing/indexing to public repositories. GitHub's `public_repo` OAuth scope permits full access to public repositories, including repository hooks, while RepoMind only makes read requests for metadata and source content. Private repository access is not requested. See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md).
+1. The user starts an indexing job for a public repository and branch.
+2. Spring resolves the branch to a commit SHA, fetches the tree and eligible blobs, and filters binary, generated, oversized, and likely secret-bearing files.
+3. Spring sends accepted files to the AI service `POST /index` in batches (up to 50 files or 5 MB per batch).
+4. The AI service chunks files into overlapping chunks with 1-based line ranges, adds file path, language, and Java declaration context, embeds each chunk with Ollama, and upserts it into Chroma with a deterministic `askrepo-<sha256>` ID.
+5. Spring marks the job `SUCCEEDED` only after every batch succeeds. A failed batch marks the job `FAILED`.
+6. On search, Spring checks that the caller owns the latest successful job for the repository, then calls the AI service `POST /search` with user, repository, and commit scope. The AI service runs vector search plus BM25 over the same scoped chunks, merges candidates, ranks them, and returns snippets and scores. Spring drops any result whose commit does not match the owned snapshot.
+7. On ask, Spring retrieves scoped context, caps snippet text at 12,000 characters, assigns source IDs (`S1`, `S2`, ...), and calls the AI service `POST /ask`. The AI service sends the question and context as untrusted data to the chat model with structured output. Spring verifies returned sources against its retrieved context before returning citations.
 
-## Planned technology
+## Tech stack
 
-| Area | Choice |
+| Area | Technology |
 |---|---|
-| Frontend | React, Vite, JavaScript, plain CSS, React Router if needed |
-| Backend | Java 21, Spring Boot, Spring Web, Spring Security, Maven |
-| Authentication | GitHub OAuth 2.0 authorization code flow |
-| Metadata and indexed chunks | MySQL with Flyway versioned migrations |
-| AI | Spring AI 1.1.x (Spring Boot 3.5 compatible) with local Ollama `nomic-embed-text` embeddings |
-| Vector storage | Chroma through the Spring AI VectorStore API |
-| Packaging/deployment | Containerized frontend/API and separately managed MySQL/vector service; deployment target TBD |
+| Frontend | React 19, Vite 8, plain CSS, Node.js |
+| Backend | Java 21, Spring Boot 3.5.16, Spring Web, Spring Security OAuth2, Spring Data JPA, Spring Validation, Actuator, Flyway |
+| Database | MySQL 8 |
+| AI service | Python 3.11+, FastAPI, Uvicorn, Pydantic, httpx, Chroma client, LangChain (`langchain-core`, `langchain-ollama`, `langchain-google-genai`) |
+| Vector store | Chroma |
+| Embeddings | Ollama (`nomic-embed-text` by default) |
+| Chat | Ollama by default; Gemini optional |
+| Tests | JUnit/Mockito, pytest, Node test runner |
 
-## Local development on Windows
+## Folder structure
 
-### Prerequisites
-
-- Java 21 (the backend uses Spring Boot 3.5.16).
-- Node.js 20.19.x or 22.12 and newer, plus npm (Vite 8 supports these Node.js lines).
-- MySQL Server 8.x, running locally on port 3306.
-- Internet access on the first build so npm and Maven can download project dependencies. The Maven Wrapper in `backend/` downloads the configured Maven distribution if it is not cached.
-
-Local environment check: Java 21, Node.js 24, npm 11, and MySQL Server 8.0 were found; the `MySQL80` Windows service was running and port 3306 was reachable. MySQL connectivity was subsequently confirmed in Spring Boot logs. A `mvn` command was not on `PATH`; use the included wrapper (`mvnw.cmd`).
-
-### Prepare MySQL once
-
-Check the Windows service and start it from an elevated PowerShell window if it is stopped:
-
-```powershell
-Get-Service MySQL80
-Start-Service MySQL80
+```text
+.
+├── ai-service/
+│   ├── app/
+│   │   ├── main.py            FastAPI app and routes
+│   │   ├── config.py          Environment settings and limits
+│   │   ├── auth.py            Shared-secret bearer check
+│   │   ├── schemas.py         Request and response models
+│   │   ├── chunker.py         Overlapping 1-based line chunks
+│   │   ├── embedding_text.py  Path, language, declaration context
+│   │   ├── embeddings.py      Ollama /api/embed client
+│   │   ├── vector_store.py    Chroma collection wrapper
+│   │   ├── indexing.py        /index logic and vector ID
+│   │   ├── search.py          Vector + BM25 retrieval and ranking
+│   │   ├── answers.py         LangChain chat model and prompt
+│   │   ├── questions.py       Context cap and citation check
+│   │   └── errors.py         Safe error envelope
+│   ├── tests/
+│   ├── requirements.txt
+│   ├── pyproject.toml
+│   └── README.md
+├── backend/
+│   ├── src/main/java/com/askrepo/
+│   │   ├── auth/              OAuth/session endpoints
+│   │   ├── common/            Error mapper
+│   │   ├── config/            Security and HTTP config
+│   │   ├── health/            /api/health
+│   │   ├── indexing/          Jobs, search, Q&A, reasoning DTOs
+│   │   ├── integration/       AiServiceClient (timeouts, errors)
+│   │   └── repository/        GitHub repository/branch access
+│   ├── src/main/resources/
+│   │   ├── application.yml
+│   │   └── db/migration/      V1, V2, V3 Flyway migrations
+│   ├── src/test/
+│   └── pom.xml
+├── client/
+│   ├── src/
+│   │   ├── App.jsx
+│   │   ├── components/        Sidebar, repository card, answer panel
+│   │   └── services/          API calls and messages
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
+├── docs/
+├── .env.example
+└── README.md
 ```
 
-If the service has another name on your machine, find it with `Get-Service *mysql*` and use that service name.
+## Prerequisites
 
-Connect to your local MySQL administrator account using your own approved method. Check whether the database and application user already exist before running the additive statements below. Do not paste a real password into this repository or commit it.
+- **Java 21** (tested with 21.0.11). The Maven Wrapper `backend/mvnw` is included.
+- **Node.js 20.19+ or 22.12+** and npm (tested with Node 24.16.0, npm 11.13.0).
+- **Python 3.11+** and **uv** (tested with Python 3.14.0, uv 0.12.13).
+- **MySQL 8** running locally on port 3306.
+- **Ollama** for embeddings and, by default, chat.
+- **Chroma** running locally (Docker command below).
+- **GitHub OAuth App** credentials.
+
+## GitHub OAuth setup
+
+1. In GitHub Developer settings, create an OAuth App.
+2. Homepage URL: `http://localhost:5173`
+3. Authorization callback URL: `http://localhost:5173/login/oauth2/code/github`
+4. Copy the client ID and create a client secret.
+5. The backend requests `read:user` and `public_repo`. AskRepo only reads public repository metadata, branches, and file contents.
+6. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_REDIRECT_URI` in the backend environment.
+
+Vite proxies `/api`, `/oauth2`, and `/login/oauth2` to Spring Boot so the session cookie stays on `localhost:5173`.
+
+## Environment variables
+
+Copy `.env.example` as a reference. Spring Boot and the AI service read process environment variables; they do not automatically load a `.env` file.
+
+### Backend (Spring Boot)
+
+| Variable | Default / notes |
+|---|---|
+| `DB_URL` | Required. Example: `jdbc:mysql://localhost:3306/askrepo?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` |
+| `DB_USERNAME` | Required. Example: `askrepo_app` |
+| `DB_PASSWORD` | Required |
+| `GITHUB_CLIENT_ID` | Required |
+| `GITHUB_CLIENT_SECRET` | Required |
+| `GITHUB_REDIRECT_URI` | `http://localhost:5173/login/oauth2/code/github` |
+| `FRONTEND_URL` | `http://localhost:5173` |
+| `SESSION_COOKIE_SECURE` | `true` by default; set `false` for local HTTP |
+| `AI_SERVICE_URL` | `http://localhost:8001` |
+| `AI_SERVICE_API_KEY` | Must match the AI service key |
+| `AI_SERVICE_CONNECT_TIMEOUT_SECONDS` | `3` |
+| `AI_SERVICE_TIMEOUT_SECONDS` | `120` (index and ask) |
+| `AI_SERVICE_SEARCH_TIMEOUT_SECONDS` | `30` |
+| `INDEX_MAX_FILES` | `500` |
+| `INDEX_MAX_FILE_BYTES` | `262144` |
+| `INDEX_MAX_TOTAL_BYTES` | `10485760` |
+| `INDEX_MAX_TREE_ENTRIES` | `100000` |
+| `INDEX_MAX_ACCESS_CHECK_PAGES` | `20` |
+| `INDEX_MAX_ACTIVE_JOBS_PER_USER` | `2` |
+| `INDEX_MAX_DURATION_SECONDS` | `600` |
+| `INDEX_WORKER_CORE_POOL_SIZE` / `INDEX_WORKER_MAX_POOL_SIZE` | `1` / `2` |
+| `INDEX_WORKER_QUEUE_CAPACITY` | `4` |
+
+Vite server-only variable:
+
+| Variable | Default | Notes |
+|---|---|---|
+| `ASKREPO_API_ORIGIN` | `http://localhost:8080` | Vite proxy target; not exposed to the browser |
+
+### AI service (`ai-service`)
+
+| Variable | Default / notes |
+|---|---|
+| `AI_SERVICE_API_KEY` | Required. Same value as backend |
+| `OLLAMA_BASE_URL` | `http://localhost:11434`; must be a loopback address for Ollama |
+| `AI_EMBEDDING_MODEL` | `nomic-embed-text` |
+| `AI_CONTEXT_VERSION` | `path-symbol-v1` |
+| `CHROMA_HOST` | `localhost` |
+| `CHROMA_PORT` | `8000` |
+| `AI_CHROMA_COLLECTION` | `askrepo-code-chunks-ai` |
+| `AI_EMBEDDING_BATCH_SIZE` | `32` (allowed 1–128) |
+| `INDEX_CHUNK_CHARS` | `1600` (allowed 256–10000) |
+| `INDEX_CHUNK_OVERLAP_CHARS` | `200` (must be less than chunk chars) |
+| `INDEX_MAX_FILES` | `500` |
+| `INDEX_MAX_FILE_BYTES` | `262144` |
+| `INDEX_MAX_TOTAL_BYTES` | `10485760` |
+| `AI_CHAT_PROVIDER` | `ollama` (`ollama` or `gemini`) |
+| `AI_CHAT_MODEL` | Empty by default. `/ask` needs a chat model tag |
+| `GEMINI_API_KEY` | Empty; required only when provider is `gemini` |
+
+`INDEX_MAX_*` values appear in both services: Spring enforces them while fetching files, and the AI service validates incoming batches with its own configured limits. Keep them aligned.
+
+## Run every service
+
+Start services in this order: MySQL, Ollama, Chroma, AI service, Spring Boot, Vite client.
+
+### 1. Prepare MySQL
+
+Run these commands once as a MySQL administrator. Use your own local password and do not commit it.
 
 ```sql
-CREATE DATABASE IF NOT EXISTS repomind
+CREATE DATABASE IF NOT EXISTS askrepo
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
 
-CREATE USER IF NOT EXISTS 'repomind_app'@'localhost'
+CREATE USER IF NOT EXISTS 'askrepo_app'@'localhost'
   IDENTIFIED BY 'replace-with-a-unique-local-password';
 
-GRANT ALL PRIVILEGES ON repomind.* TO 'repomind_app'@'localhost';
+GRANT ALL PRIVILEGES ON askrepo.* TO 'askrepo_app'@'localhost';
 ```
 
-If the user already exists, verify its password and permissions rather than replacing it blindly. These statements are documentation only; RepoMind has not run them. Hibernate schema generation is disabled (`ddl-auto: none`); Flyway applies versioned migrations for the indexing tables during backend startup.
+Flyway runs `V1`, `V2`, and `V3` when Spring Boot starts. `V1` created `index_jobs` and `code_chunks`; `V3` drops `code_chunks` because chunks now live in Chroma. Do not edit old migrations.
 
-### Set database variables in PowerShell
-
-Copy `.env.example` as a reference if useful, but Spring Boot does not automatically load `.env` files. For a development session, set the variables in the same PowerShell window that will run the backend:
+PowerShell environment for the backend session:
 
 ```powershell
-$env:DB_URL = 'jdbc:mysql://localhost:3306/repomind?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC'
-$env:DB_USERNAME = 'repomind_app'
-$securePassword = Read-Host 'Enter the local repomind_app password' -AsSecureString
-$env:DB_PASSWORD = [System.Net.NetworkCredential]::new('', $securePassword).Password
+$env:DB_URL = 'jdbc:mysql://localhost:3306/askrepo?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC'
+$env:DB_USERNAME = 'askrepo_app'
+$env:DB_PASSWORD = 'replace-with-a-unique-local-password'
 ```
 
-For persistence across sessions, use **Edit environment variables for your account** in Windows, add `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD`, then open a new terminal. Keep real credentials in your local environment only; `.env` files are ignored by Git.
+**Tested?** MySQL port 3306 was reachable, but database creation, user creation, and backend startup against MySQL were not tested.
 
-### Register the local GitHub OAuth app
+### 2. Start Ollama and download models
 
-Create a GitHub OAuth App in GitHub Developer settings with homepage URL `http://localhost:5173` and authorization callback URL `http://localhost:5173/login/oauth2/code/github`. Spring Security's default callback path is `/login/oauth2/code/{registrationId}` with registration ID `github`; Vite forwards it to port 8080. Keep the OAuth client ID and secret in the local process environment only.
-
-```powershell
-$env:GITHUB_CLIENT_ID = 'your-local-oauth-client-id'
-$secureOAuthSecret = Read-Host 'Enter the GitHub OAuth client secret' -AsSecureString
-$env:GITHUB_CLIENT_SECRET = [System.Net.NetworkCredential]::new('', $secureOAuthSecret).Password
-$env:GITHUB_REDIRECT_URI = 'http://localhost:5173/login/oauth2/code/github'
-$env:FRONTEND_URL = 'http://localhost:5173'
-$env:SESSION_COOKIE_SECURE = 'false'
-```
-
-Keep these variables in the same PowerShell session used to start the backend. `SESSION_COOKIE_SECURE=false` is for local HTTP development only; set it to `true` behind HTTPS in deployment. Use `localhost` consistently for the frontend and OAuth callback, rather than mixing it with `127.0.0.1`.
-
-### Run the backend
-
-From `backend/`, after the database and environment variables are configured:
-
-```powershell
-.\mvnw.cmd spring-boot:run
-```
-
-The API listens at `http://localhost:8080`. Check `http://localhost:8080/api/health` for `{"status":"ok","service":"repomind-api"}`. This endpoint confirms the API process is responding; it does not prove MySQL connectivity. Actuator health is available at `http://localhost:8080/actuator/health`.
-
-### Run the frontend
-
-From `client/` in another PowerShell window:
-
-```powershell
-npm ci
-npm run dev
-```
-
-Vite prints the local URL, normally `http://localhost:5173`. Requests beginning with `/api`, `/oauth2`, and `/login/oauth2` are proxied to Spring Boot at port 8080. The callback URI registered in the GitHub OAuth App must exactly match `GITHUB_REDIRECT_URI`. After authorization, the dashboard reloads the session and public repositories. The CSRF token used for logout stays in page memory; neither it nor the GitHub access token is written to localStorage.
-
-The Vite proxy target defaults to `http://localhost:8080`. `REPOMIND_API_ORIGIN` can override it for local testing; it is a Vite server setting and is not exposed to the browser.
-
-### Local semantic-search services
-
-Semantic retrieval uses local inference and vector storage. Install [Ollama for Windows](https://ollama.com/download/windows), start its local service, and download the embedding model once:
+Install Ollama for Windows, then pull the embedding model:
 
 ```powershell
 ollama pull nomic-embed-text
 ```
 
-The Ollama desktop app normally starts its service on Windows. If it is not running, start it in a separate terminal with `ollama serve`. RepoMind accepts only loopback Ollama and Chroma endpoints because both services receive repository source text.
-
-Start Chroma in Docker with persistent local storage (Docker Desktop must be running). For a new container:
+For repository Q&A, also pull a chat model and use its exact tag from `ollama list`:
 
 ```powershell
-docker run -d --name repomind-chroma -p 8000:8000 -v repomind_chroma:/data ghcr.io/chroma-core/chroma:1.0.0
+ollama pull <chat-model-tag>
+ollama list
 ```
 
-After a Windows or Docker restart, use `docker start repomind-chroma` for the existing container.
-
-The backend defaults to Ollama at `http://localhost:11434` and Chroma at `http://localhost:8000`; configure `OLLAMA_BASE_URL`, `CHROMA_HOST`, and `CHROMA_PORT` to override them. `REPOMIND_EMBEDDING_MODEL` selects the Ollama model, and `REPOMIND_EMBEDDING_BATCH_SIZE` controls pending chunks per vector write (1–128). Use the same embedding model for chunks and questions. Changing model names causes the selected snapshot's chunks to be embedded again from MySQL. If vector dimensions change, point `REPOMIND_CHROMA_COLLECTION` at a new collection before searching; Chroma requires a collection to use a consistent dimension. No paid AI API key is required. Keep both services running before starting Spring Boot; Spring AI initializes the Chroma collection during startup.
-
-Repository Q&A additionally needs a local Ollama **chat** model. The currently configured `nomic-embed-text` model is for embeddings and cannot generate answers. Select a chat-capable model suitable for your computer, install its tag with `ollama pull <model-tag>`, then set this in the backend PowerShell session before starting Spring Boot:
+If Ollama is not already running as a service:
 
 ```powershell
-$env:REPOMIND_CHAT_MODEL = "<installed-model-tag>"
+ollama serve
 ```
 
-For example, use the exact tag shown by `ollama list`; do not set the embedding-only model here. With the variable unset or a chat model unavailable, the ask endpoint returns a safe `503` and code `LOCAL_CHAT_MODEL_NOT_CONFIGURED` or `LOCAL_CHAT_MODEL_UNAVAILABLE`. On Windows, install the selected chat tag with `ollama pull <model-tag>` before setting `REPOMIND_CHAT_MODEL`. Both Ollama embedding/chat and Chroma endpoints are restricted to loopback because they receive repository source text; Spring Boot fails fast if either base URL is remote. Semantic code search and the rest of the backend remain usable when the local services are running.
+**Tested?** Not tested. Ollama was not reachable during verification.
 
-The dashboard loads saved index state through `GET /api/repositories/{repositoryId}/index-status`. It reports the newest job attempt and the latest successful snapshot separately; after a re-index failure, the earlier completed snapshot remains available to Q&A. Each answer labels the repository, branch, and commit used.
+### 3. Start Chroma
 
-### Indexing configuration
-
-The defaults are safe local-development limits; override them only in the backend process environment. Values are validated and capped by the application.
-
-| Variable | Default | Purpose |
-|---|---:|---|
-| `INDEX_MAX_FILES` | `500` | Maximum eligible files per job |
-| `INDEX_MAX_FILE_BYTES` | `262144` | Maximum bytes in one source file |
-| `INDEX_MAX_TOTAL_BYTES` | `10485760` | Maximum eligible content bytes in one job |
-| `INDEX_MAX_TREE_ENTRIES` | `100000` | Maximum Git tree entries accepted |
-| `INDEX_MAX_ACCESS_CHECK_PAGES` | `20` | Repository authorization scan cap (100 repositories per page) |
-| `INDEX_CHUNK_CHARS` / `INDEX_CHUNK_OVERLAP_CHARS` | `1600` / `200` | Chunk size and overlap in characters |
-| `INDEX_MAX_ACTIVE_JOBS_PER_USER` | `2` | Active user jobs per application instance |
-| `INDEX_MAX_DURATION_SECONDS` | `600` | Job processing deadline |
-| `INDEX_WORKER_CORE_POOL_SIZE` / `INDEX_WORKER_MAX_POOL_SIZE` | `1` / `2` | Bounded worker threads |
-| `INDEX_WORKER_QUEUE_CAPACITY` | `4` | Bounded pending worker queue |
-
-Flyway applies versioned MySQL migrations at backend startup. Interrupted `QUEUED` and `RUNNING` jobs are marked `FAILED` with `SERVER_RESTARTED` on the next startup; they are not resumed. A retry starts a new job.
-
-Migration V2 adds per-chunk embedding status and model bookkeeping. Existing chunks are retained; their embeddings are generated the first time semantic search is requested for that repository's latest completed snapshot. Successful batches are marked in MySQL, and stable vector IDs allow a retry after a partial failure. Chroma uses a persistent Docker volume and is separate from MySQL backups.
-
-### Build checks
+With Docker Desktop running:
 
 ```powershell
-# In client/
-npm run build
+docker run -d --name askrepo-chroma -p 8000:8000 -v askrepo_chroma:/data ghcr.io/chroma-core/chroma:1.0.0
+```
 
-# In backend/
+After a restart, use:
+
+```powershell
+docker start askrepo-chroma
+```
+
+**Tested?** Not tested. Chroma was not reachable during verification.
+
+### 4. Install and start the AI service
+
+In a new terminal:
+
+```powershell
+cd ai-service
+uv venv .venv
+uv pip install --python .venv -r requirements.txt
+$env:AI_SERVICE_API_KEY = 'replace-with-a-local-service-secret'
+$env:AI_EMBEDDING_MODEL = 'nomic-embed-text'
+$env:OLLAMA_BASE_URL = 'http://localhost:11434'
+$env:CHROMA_HOST = 'localhost'
+$env:CHROMA_PORT = '8000'
+$env:AI_CHAT_PROVIDER = 'ollama'
+$env:AI_CHAT_MODEL = '<chat-model-tag>'
+.venv\Scripts\python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8001
+```
+
+Check the health endpoint in another terminal:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8001/health
+```
+
+Expected response: `{"status":"ok","service":"askrepo-ai-service"}`.
+
+**Tested?** Dependency install (`uv pip install`) and service start with `/health` were tested with a temporary key on port 8011. Indexing, search, and ask need Ollama and Chroma, which were not running.
+
+### 5. Start Spring Boot
+
+In a new PowerShell terminal, set the database and OAuth variables from above, plus the AI service settings:
+
+```powershell
+$env:GITHUB_CLIENT_ID = 'your-local-oauth-client-id'
+$env:GITHUB_CLIENT_SECRET = 'your-local-oauth-client-secret'
+$env:GITHUB_REDIRECT_URI = 'http://localhost:5173/login/oauth2/code/github'
+$env:FRONTEND_URL = 'http://localhost:5173'
+$env:SESSION_COOKIE_SECURE = 'false'
+$env:AI_SERVICE_URL = 'http://localhost:8001'
+$env:AI_SERVICE_API_KEY = 'replace-with-a-local-service-secret'
+
+cd backend
+.\mvnw.cmd spring-boot:run
+```
+
+The API listens at `http://localhost:8080`. Check:
+
+```powershell
+Invoke-RestMethod http://localhost:8080/api/health
+```
+
+Expected response: `{"status":"ok","service":"askrepo-api"}`.
+
+**Tested?** `./mvnw test` passed. The running backend was not tested with a live MySQL database, OAuth credentials, Ollama, or Chroma.
+
+### 6. Start the React client
+
+In another terminal:
+
+```powershell
+cd client
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. Vite proxies `/api`, `/oauth2`, and `/login/oauth2` to `http://localhost:8080`.
+
+**Tested?** `npm ci`, `npm test`, and `npm run build` passed. `npm run dev -- --host 127.0.0.1` returned HTTP 200. The full browser sign-in and indexing flow was not tested.
+
+## Ollama (default) and Gemini (optional)
+
+### Ollama (default)
+
+- Embeddings always use Ollama. `AI_EMBEDDING_MODEL` defaults to `nomic-embed-text`.
+- Chat also uses Ollama by default. Set `AI_CHAT_MODEL` to an installed chat-capable model tag. `nomic-embed-text` is for embeddings only and cannot answer questions.
+- If `AI_CHAT_MODEL` is empty, `/ask` returns `503 LOCAL_CHAT_MODEL_NOT_CONFIGURED`.
+- If Ollama or the model cannot be reached, `/ask` returns `503 LOCAL_CHAT_MODEL_UNAVAILABLE`.
+- Ollama must use a loopback URL such as `http://localhost:11434` or `http://127.0.0.1:11434`.
+
+### Gemini (optional chat provider)
+
+Gemini is off by default. To enable it:
+
+```powershell
+$env:AI_CHAT_PROVIDER = 'gemini'
+$env:AI_CHAT_MODEL = 'gemini-2.0-flash'
+$env:GEMINI_API_KEY = 'your-gemini-key'
+```
+
+Important:
+
+- **Gemini sends repository source text and questions to Google.** Enable it only when this is allowed for the code being indexed.
+- The AI service fails startup when `AI_CHAT_PROVIDER=gemini` and `GEMINI_API_KEY` is empty.
+- In the current code, only chat uses Gemini. Embeddings still use Ollama.
+- Search still needs Ollama embeddings. Q&A needs Ollama embeddings and the configured chat provider.
+
+## API overview
+
+All public API routes are under `/api` except the OAuth routes. Cookie-authenticated unsafe requests (`POST`, `PUT`, `DELETE`) need the CSRF token from `GET /api/auth/csrf` in the returned header.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/health` | Process health: `{"status":"ok","service":"askrepo-api"}` |
+| `GET` | `/api/auth/me` | Current GitHub profile or `{"authenticated":false,"user":null}` |
+| `GET` | `/api/auth/csrf` | CSRF header name and token |
+| `POST` | `/api/auth/logout` | Invalidate session (requires CSRF) |
+| `GET` | `/oauth2/authorization/github` | Start GitHub OAuth |
+| `GET` | `/login/oauth2/code/github` | OAuth callback |
+| `GET` | `/api/repositories?page=0&size=30` | Paginated public repositories |
+| `GET` | `/api/repositories/{repositoryId}/branches?page=0&size=50` | Paginated branches |
+| `POST` | `/api/index-jobs` | Queue indexing: `{"githubRepositoryId":42,"branch":"main"}`; returns `202` |
+| `GET` | `/api/index-jobs/{jobId}` | Job status for the owner |
+| `GET` | `/api/repositories/{repositoryId}/index-status` | Latest job attempt and latest successful snapshot |
+| `POST` | `/api/repositories/{repositoryId}/search` | Hybrid code search: `{"question":"...","limit":8}` |
+| `POST` | `/api/repositories/{repositoryId}/ask` | Grounded answer: `{"question":"...","limit":6}` |
+
+Request limits from the code:
+
+- Search `question`: nonblank, max 1000 characters. `limit`: optional, 1–20, default 8.
+- Ask `question`: nonblank, max 1000 characters. `limit`: optional, 1–8, default 6. Context is capped at 12,000 characters.
+- Branch listing `size`: 1–100, default 50. Repository list `size`: 1–100, default 30.
+
+Errors use `{"code":"...","message":"..."}`. GitHub rate limits may include a `Retry-After` header. Protected routes return `401` without a session.
+
+### Internal AI service routes
+
+These are not called by the browser. Spring calls them with `Authorization: Bearer <AI_SERVICE_API_KEY>`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Public process health |
+| `POST` | `/index` | Chunk, embed, and upsert files for a scoped snapshot |
+| `POST` | `/search` | Vector + BM25 search filtered by `userId`, `repositoryId`, `commitSha` |
+| `POST` | `/ask` | Scoped retrieval plus LangChain structured answer generation |
+
+## How to run tests
+
+PowerShell commands:
+
+```powershell
+# Backend
+cd backend
 .\mvnw.cmd test
+
+# AI service
+cd ai-service
+.venv\Scripts\python -m pytest -q
+
+# Client
+cd client
+npm ci
+npm test
+npm run build
 ```
 
-These commands verify the frontend bundle and backend tests. They do not verify a database connection unless the local database, schema, account, and environment variables have been configured.
+Git Bash commands that were run during verification:
 
-## Documentation and milestones
+```bash
+cd backend && ./mvnw -q test
+cd ai-service && .venv/Scripts/python -m pytest -q
+cd client && npm ci && npm test && npm run build
+```
 
-This project is being developed in small milestones. Each milestone should update relevant documentation, include focused tests, and be committed separately after review. See [interview notes](docs/INTERVIEW_NOTES.md) for the intended explanation topics and known design decisions.
+Verification results in this workspace:
 
-## License
+- Backend: passed (exit 0).
+- AI service: 30 tests passed.
+- Client: 9 tests passed; production build succeeded.
 
-No license has been selected yet. Add one before distributing or accepting contributions.
+Not tested during verification: MySQL database/user creation, starting Spring Boot against MySQL, Docker Chroma, Ollama model pulls and live inference, Gemini calls, and the full browser OAuth/index/search/ask flow.
+
+## Troubleshooting
+
+- **Sign-in does not complete.** Check `GITHUB_REDIRECT_URI` exactly matches the OAuth App callback (`http://localhost:5173/login/oauth2/code/github`) and use `localhost`, not a mix of `localhost` and `127.0.0.1`.
+- **`401` on API calls.** The session is missing or expired. Sign in again.
+- **`403` on logout or POST requests.** The CSRF token is stale. Reload the page to get a new token.
+- **`429` with `Retry-After`.** GitHub rate limit was reached. Wait and retry.
+- **`404 REPOSITORY_NOT_INDEXED` on search or ask.** There is no completed successful snapshot for this user and repository. Index a branch first.
+- **`EMBEDDING_SERVICE_UNAVAILABLE` or `SEMANTIC_SEARCH_UNAVAILABLE`.** Check that the AI service is reachable from Spring, and that Ollama and Chroma are running. Check `AI_SERVICE_API_KEY` matches in both services.
+- **`LOCAL_CHAT_MODEL_NOT_CONFIGURED`.** Set `AI_CHAT_MODEL` in the AI service terminal to an installed chat model.
+- **`LOCAL_CHAT_MODEL_UNAVAILABLE`.** Check that the chat provider is running, the model tag exists, and `OLLAMA_BASE_URL` is a loopback address for Ollama.
+- **Frontend shows API unreachable.** Start Spring Boot on port 8080, or set `ASKREPO_API_ORIGIN` before `npm run dev`.
+- **Port 5173 is busy.** Vite uses `strictPort: true`; stop the other process or change the Vite port and OAuth callback together.
+- **Index job fails with `SERVER_RESTARTED`.** A running job was interrupted by a backend restart. Start a new indexing job.
+- **Database migration error.** Confirm the `askrepo` database exists and `DB_USERNAME` has privileges. Do not edit `V1`, `V2`, or `V3`; add a new migration instead.
+- **Upgrading from an earlier project name.** Data names are now database `askrepo`, Chroma collection `askrepo-code-chunks-ai`, and vector IDs with prefix `askrepo-`. Old MySQL jobs and old Chroma records are not renamed automatically. Existing repositories must be indexed again into the new collection; migrate old job rows separately if you need their history.
+
+## Known limitations
+
+- Only public GitHub repositories are supported.
+- OAuth sessions and tokens are held in memory in one Spring Boot process. Run one API instance unless shared session storage is added.
+- Indexing workers and queues are in-process and single-instance. A backend restart fails running jobs with `SERVER_RESTARTED`.
+- Summaries, interview questions, private repositories, and saved conversations are not implemented.
+- Q&A is stateless; it does not save conversation history.
+- Search and Q&A use only the authenticated user's latest successful snapshot for a repository.
+- Indexing is bounded by file, byte, tree, time, and worker limits. Large repositories may be rejected or partially skipped by path/content filters.
+- Secret detection is heuristic and can miss credentials. Indexed source text is stored in Chroma; protect the Chroma volume, MySQL, logs, and backups.
+- Chroma collection dimensions must match the embedding model. If you change `AI_EMBEDDING_MODEL` to a model with a different dimension, use a new `AI_CHROMA_COLLECTION` and re-index.
+- Gemini is optional and sends repository text to Google. Embeddings still require Ollama in the current code.
+- Chroma persistence, backups, retention, and deletion of old snapshots are not automated.

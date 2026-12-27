@@ -55,7 +55,7 @@ class Settings:
             context_version=os.getenv("AI_CONTEXT_VERSION", "path-symbol-v1"),
             chroma_host=os.getenv("CHROMA_HOST", "localhost"),
             chroma_port=int(os.getenv("CHROMA_PORT", "8000")),
-            chroma_collection=os.getenv("AI_CHROMA_COLLECTION", "repomind-code-chunks-ai"),
+            chroma_collection=os.getenv("AI_CHROMA_COLLECTION", "askrepo-code-chunks-ai"),
             embedding_batch_size=int(os.getenv("AI_EMBEDDING_BATCH_SIZE", "32")),
             chunk_chars=int(os.getenv("INDEX_CHUNK_CHARS", "1600")),
             chunk_overlap_chars=int(os.getenv("INDEX_CHUNK_OVERLAP_CHARS", "200")),

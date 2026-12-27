@@ -25,7 +25,7 @@ def settings(**overrides):
         context_version="path-symbol-v1",
         chroma_host="localhost",
         chroma_port=8000,
-        chroma_collection="repomind-code-chunks-ai",
+        chroma_collection="askrepo-code-chunks-ai",
         embedding_batch_size=32,
         chunk_chars=256,
         chunk_overlap_chars=32,

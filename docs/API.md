@@ -6,7 +6,7 @@ The repository listing is limited to public repositories in this milestone. It u
 
 | Method | Path | Purpose | Expected response |
 |---|---|---|---|
-| GET | `/api/health` | Confirm the API process is responding; does not verify database connectivity | `200` with `{"status":"ok","service":"repomind-api"}` |
+| GET | `/api/health` | Confirm the API process is responding; does not verify database connectivity | `200` with `{"status":"ok","service":"askrepo-api"}` |
 | GET | `/api/auth/me` | Read current GitHub profile/session state | `200` |
 | GET | `/api/auth/csrf` | Bootstrap a CSRF token for unsafe browser requests | `200` |
 | POST | `/api/auth/logout` | Invalidate the current server session | `204` |
@@ -89,7 +89,7 @@ Implemented repository page response:
 }
 ```
 
-`page` is zero-based; `size` defaults to 30 and is bounded to 1–100. The service maps each page to GitHub's `/user/repos` endpoint and derives `hasNext` from the `Link` response header. The OAuth request uses `read:user` and `public_repo`, and the GitHub request filters `visibility=public`; private repositories are not returned. GitHub's `public_repo` scope gives the OAuth token full access to public repositories (including repository hooks), despite RepoMind only reading repository metadata. This is a known OAuth App permission limitation; GitHub Apps provide more granular permissions but are outside this milestone. Repository records are not persisted locally yet.
+`page` is zero-based; `size` defaults to 30 and is bounded to 1–100. The service maps each page to GitHub's `/user/repos` endpoint and derives `hasNext` from the `Link` response header. The OAuth request uses `read:user` and `public_repo`, and the GitHub request filters `visibility=public`; private repositories are not returned. GitHub's `public_repo` scope gives the OAuth token full access to public repositories (including repository hooks), despite AskRepo only reading repository metadata. This is a known OAuth App permission limitation; GitHub Apps provide more granular permissions but are outside this milestone. Repository records are not persisted locally yet.
 
 The future `POST /api/repositories` request should contain only a `githubRepositoryId` selected from the authenticated user's GitHub repository results. The backend resolves and validates the owner/name and other metadata from GitHub; it must not trust client-submitted ownership or visibility fields.
 
@@ -167,7 +167,7 @@ Successful response (`200`):
   "commitSha": "abc123...",
   "question": "Where is GitHub OAuth configured?",
   "results": [{
-    "filePath": "backend/src/main/java/com/repomind/config/SecurityConfig.java",
+    "filePath": "backend/src/main/java/com/askrepo/config/SecurityConfig.java",
     "lineStart": 20,
     "lineEnd": 41,
     "branch": "main",
@@ -205,7 +205,7 @@ Successful response (`200`):
   "insufficientEvidence": false,
   "sources": [{
     "sourceId": "S1",
-    "filePath": "backend/src/main/java/com/repomind/config/SecurityConfig.java",
+    "filePath": "backend/src/main/java/com/askrepo/config/SecurityConfig.java",
     "lineStart": 20,
     "lineEnd": 41,
     "branch": "main",
@@ -216,7 +216,7 @@ Successful response (`200`):
 }
 ```
 
-When retrieval is empty or the model produces no valid supporting citation, the same response shape uses `"insufficientEvidence": true`, an explicit abstention in `answer`, and an empty `sources` list. A chat model is not selected by default: set `REPOMIND_CHAT_MODEL` to an installed, chat-capable Ollama model tag. Missing configuration returns `503 LOCAL_CHAT_MODEL_NOT_CONFIGURED`; Ollama/model errors return `503 LOCAL_CHAT_MODEL_UNAVAILABLE`. Startup rejects non-loopback Ollama and Chroma endpoints because both services receive repository source text. Embedding and Chroma failures use the semantic-search error codes above.
+When retrieval is empty or the model produces no valid supporting citation, the same response shape uses `"insufficientEvidence": true`, an explicit abstention in `answer`, and an empty `sources` list. A chat model is not selected by default: set `AI_CHAT_MODEL` to an installed, chat-capable Ollama model tag (or configure Gemini with `AI_CHAT_PROVIDER=gemini` and `GEMINI_API_KEY`). Missing configuration returns `503 LOCAL_CHAT_MODEL_NOT_CONFIGURED`; Ollama/model errors return `503 LOCAL_CHAT_MODEL_UNAVAILABLE`. The AI service rejects non-loopback Ollama endpoints because they receive repository source text. Spring Boot calls the AI service with `AI_SERVICE_API_KEY` and maps failures to safe errors. Embedding and Chroma failures use the semantic-search error codes above.
 
 `GET /api/repositories/{repositoryId}/branches?page=0&size=50` returns `items` with branch `name`, `commitSha`, and `defaultBranch`, plus `page`, `size`, and `hasNext`; page size is bounded to 100. Job responses include `filesSeen`, `filesIndexed`, `filesSkipped`, `chunksWritten`, `indexedBytes`, timestamps, and a safe `errorCode`. They never include file contents or raw exception messages. Successful chunks and job status are committed atomically; failures do not expose partial chunks. A job ID belonging to another GitHub user returns a non-disclosing `404`.
 

@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-const apiTarget = process.env.REPOMIND_API_ORIGIN || 'http://localhost:8080'
+const apiTarget = process.env.ASKREPO_API_ORIGIN || 'http://localhost:8080'
 
 // https://vite.dev/config/
 export default defineConfig({

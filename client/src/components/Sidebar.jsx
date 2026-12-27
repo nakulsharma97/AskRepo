@@ -4,9 +4,9 @@ function Sidebar({ user }) {
   const connected = Boolean(user)
   return (
     <aside className="sidebar">
-      <a className="brand" href="#top" aria-label="RepoMind home">
+      <a className="brand" href="#top" aria-label="AskRepo home">
         <span className="brand-mark"><Icon name="spark" size={20} /></span>
-        <span className="brand-name">repo<span>mind</span><small>REPOSITORY ASSISTANT</small></span>
+        <span className="brand-name">ask<span>repo</span><small>REPOSITORY ASSISTANT</small></span>
       </a>
       <div className="sidebar-label">WORKSPACE</div>
       <nav className="sidebar-nav" aria-label="Main navigation">
@@ -19,7 +19,7 @@ function Sidebar({ user }) {
       <div className="connection-card"><span className="connection-icon"><Icon name="github" size={17} /></span><span><strong>GitHub</strong><small>{connected ? `@${user.githubLogin}` : 'Not connected'}</small></span><span className={`connection-dot ${connected ? 'online' : ''}`} /></div>
       <div className="sidebar-bottom">
         <div className="sidebar-note"><span className="note-icon"><Icon name="info" size={15} /></span><span><strong>{connected ? 'Public repository access' : 'Workspace ready'}</strong><small>{connected ? 'Select a repository to index, search, or ask questions.' : 'Sign in to browse your public repositories.'}</small></span></div>
-        <div className="sidebar-version"><span>RepoMind</span><span>Foundation · 01</span></div>
+        <div className="sidebar-version"><span>AskRepo</span><span>Foundation · 01</span></div>
       </div>
     </aside>
   )

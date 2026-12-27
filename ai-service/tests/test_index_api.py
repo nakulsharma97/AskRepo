@@ -12,7 +12,7 @@ def settings(api_key="secret"):
         context_version="path-symbol-v1",
         chroma_host="localhost",
         chroma_port=8000,
-        chroma_collection="repomind-code-chunks-ai",
+        chroma_collection="askrepo-code-chunks-ai",
         embedding_batch_size=2,
         chunk_chars=256,
         chunk_overlap_chars=32,
@@ -72,7 +72,7 @@ def test_health_is_public():
     client, _, _ = make_client()
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "repomind-ai-service"}
+    assert response.json() == {"status": "ok", "service": "askrepo-ai-service"}
 
 
 def test_index_requires_service_token():

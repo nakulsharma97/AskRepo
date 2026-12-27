@@ -12,7 +12,7 @@ test('renders generated answer separately from clickable source references', () 
     response: { repositoryFullName: 'example/repo', branch: 'main', commitSha: 'commit-12345678', answer: 'Login is configured in the security filter chain.', insufficientEvidence: false, sources: [source] },
     repositoryUrl: 'https://github.com/example/repo',
   }))
-  assert.match(html, /RepoMind answer/)
+  assert.match(html, /AskRepo answer/)
   assert.match(html, /Supporting source snippets/)
   assert.match(html, /Indexed snapshot: example\/repo · main · commit-12345678/)
   assert.match(html, /src\/SecurityConfig\.java:10-18/)

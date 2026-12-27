@@ -32,7 +32,7 @@ def vector_id(
         content_sha256,
     ])
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-    return f"repomind-{digest}"
+    return f"askrepo-{digest}"
 
 
 class IndexingService:

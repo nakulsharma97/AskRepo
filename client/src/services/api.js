@@ -12,7 +12,7 @@ export class ApiError extends Error {
 
 function fallbackMessage(status, code) {
   if (code === 'GITHUB_AUTHORIZATION_EXPIRED' || status === 401) {
-    return 'Your RepoMind session has expired. Sign in with GitHub again.'
+    return 'Your AskRepo session has expired. Sign in with GitHub again.'
   }
   if (code === 'GITHUB_RATE_LIMITED' || status === 429) {
     return 'GitHub or the indexing queue is busy. Wait a little and try again.'
@@ -21,13 +21,13 @@ function fallbackMessage(status, code) {
     return 'The request was blocked by a security check. Reload the page and try again.'
   }
   if (status === 404) {
-    return 'RepoMind could not find this repository or API route. Restart the backend if you just updated it, then retry.'
+    return 'AskRepo could not find this repository or API route. Restart the backend if you just updated it, then retry.'
   }
   if (status === 400 || status === 422) {
-    return 'RepoMind could not accept this request. Reload the branch list and try again.'
+    return 'AskRepo could not accept this request. Reload the branch list and try again.'
   }
   if (status >= 500) {
-    return 'RepoMind could not complete the request. Check the backend logs and try again.'
+    return 'AskRepo could not complete the request. Check the backend logs and try again.'
   }
   return 'The request could not be completed.'
 }
