@@ -33,3 +33,9 @@ Thumbs.db
 # Logs and temporary files
 *.log
 *.tmp
+
+# Python / AI service
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

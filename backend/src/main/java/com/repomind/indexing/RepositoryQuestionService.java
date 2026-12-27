@@ -1,5 +1,6 @@
 package com.repomind.indexing;
 
+import com.repomind.integration.AiServiceClient;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -14,11 +15,11 @@ public class RepositoryQuestionService {
             "The indexed repository does not provide enough evidence to answer this question.";
 
     private final SemanticSearchService searchService;
-    private final AnswerGenerator answerGenerator;
+    private final AiServiceClient aiServiceClient;
 
-    public RepositoryQuestionService(SemanticSearchService searchService, AnswerGenerator answerGenerator) {
+    public RepositoryQuestionService(SemanticSearchService searchService, AiServiceClient aiServiceClient) {
         this.searchService = searchService;
-        this.answerGenerator = answerGenerator;
+        this.aiServiceClient = aiServiceClient;
     }
 
     public RepositoryQuestionResponse ask(String githubUserId, long repositoryId, RepositoryQuestionRequest request) {
@@ -29,23 +30,35 @@ public class RepositoryQuestionService {
             return response(retrieval, INSUFFICIENT_ANSWER, true, List.of());
         }
 
-        AnswerGenerator.GeneratedAnswer generated;
+        AiServiceClient.AskResult answer;
         try {
-            generated = answerGenerator.generate(request.question().trim(), context);
+            answer = aiServiceClient.ask(githubUserId, repositoryId, retrieval.commitSha(),
+                    request.question().trim(), request.resolvedLimit());
         } catch (RepositoryQuestionException exception) {
             throw exception;
         } catch (RuntimeException exception) {
             throw new RepositoryQuestionException(503, "LOCAL_CHAT_MODEL_UNAVAILABLE");
         }
-        Map<String, RepositoryAnswerSource> sourcesById = new HashMap<>();
-        context.forEach(source -> sourcesById.put(source.sourceId(), source));
-        List<RepositoryAnswerSource> cited = generated.sourceIds() == null ? List.of()
-                : generated.sourceIds().stream().distinct().map(sourcesById::get).filter(source -> source != null).toList();
-        String answer = generated.answer() == null ? "" : generated.answer().trim();
-        if (generated.insufficientEvidence() || answer.isBlank() || cited.isEmpty()) {
+        Map<String, RepositoryAnswerSource> sourcesByKey = new HashMap<>();
+        for (RepositoryAnswerSource source : context) {
+            sourcesByKey.put(identity(source.filePath(), source.lineStart(), source.lineEnd(),
+                    source.commitSha(), source.snippet()), source);
+        }
+        List<RepositoryAnswerSource> cited = new ArrayList<>();
+        for (AiServiceClient.AskSource source : answer.sources()) {
+            RepositoryAnswerSource verified = sourcesByKey.get(identity(source.filePath(), source.lineStart(),
+                    source.lineEnd(), source.commitSha(), source.snippet()));
+            if (verified != null && !cited.contains(verified)) cited.add(verified);
+        }
+        String answerText = answer.answer() == null ? "" : answer.answer().trim();
+        if (answer.insufficientEvidence() || answerText.isBlank() || cited.isEmpty()) {
             return response(retrieval, INSUFFICIENT_ANSWER, true, List.of());
         }
-        return response(retrieval, answer, false, cited);
+        return response(retrieval, answerText, false, cited);
+    }
+
+    private static String identity(String filePath, int lineStart, int lineEnd, String commitSha, String snippet) {
+        return filePath + "\u0000" + lineStart + "\u0000" + lineEnd + "\u0000" + commitSha + "\u0000" + snippet;
     }
 
     private List<RepositoryAnswerSource> boundedSources(List<SearchResult> results) {

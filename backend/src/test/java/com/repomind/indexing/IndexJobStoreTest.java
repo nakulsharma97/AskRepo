@@ -17,9 +17,6 @@ class IndexJobStoreTest {
     @Mock
     private IndexJobRepository jobs;
 
-    @Mock
-    private CodeChunkRepository chunks;
-
     @InjectMocks
     private IndexJobStore store;
 

@@ -9,19 +9,6 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: none
-  ai:
-    ollama:
-      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
-      embedding:
-        options:
-          model: ${REPOMIND_EMBEDDING_MODEL:nomic-embed-text}
-    vectorstore:
-      chroma:
-        client:
-          host: ${CHROMA_HOST:http://localhost}
-          port: ${CHROMA_PORT:8000}
-        collection-name: ${REPOMIND_CHROMA_COLLECTION:repomind-code-chunks}
-        initialize-schema: true
   security:
     oauth2:
       client:
@@ -69,19 +56,18 @@ info:
 
 repomind:
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
-  ai:
-    embedding-model: ${REPOMIND_EMBEDDING_MODEL:nomic-embed-text}
-    chat-model: ${REPOMIND_CHAT_MODEL:}
-    embedding-batch-size: ${REPOMIND_EMBEDDING_BATCH_SIZE:32}
-    chroma-collection: ${REPOMIND_CHROMA_COLLECTION:repomind-code-chunks}
+  ai-service:
+    base-url: ${AI_SERVICE_URL:http://localhost:8001}
+    api-key: ${AI_SERVICE_API_KEY:}
+    connect-timeout-seconds: ${AI_SERVICE_CONNECT_TIMEOUT_SECONDS:3}
+    timeout-seconds: ${AI_SERVICE_TIMEOUT_SECONDS:120}
+    search-timeout-seconds: ${AI_SERVICE_SEARCH_TIMEOUT_SECONDS:30}
   indexing:
     max-files: ${INDEX_MAX_FILES:500}
     max-file-bytes: ${INDEX_MAX_FILE_BYTES:262144}
     max-total-bytes: ${INDEX_MAX_TOTAL_BYTES:10485760}
     max-tree-entries: ${INDEX_MAX_TREE_ENTRIES:100000}
     max-access-check-pages: ${INDEX_MAX_ACCESS_CHECK_PAGES:20}
-    chunk-chars: ${INDEX_CHUNK_CHARS:1600}
-    chunk-overlap-chars: ${INDEX_CHUNK_OVERLAP_CHARS:200}
     max-active-jobs-per-user: ${INDEX_MAX_ACTIVE_JOBS_PER_USER:2}
     max-duration-seconds: ${INDEX_MAX_DURATION_SECONDS:600}
     executor:

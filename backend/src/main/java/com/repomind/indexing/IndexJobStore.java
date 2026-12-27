@@ -5,7 +5,6 @@ import com.repomind.repository.GitHubContentClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,11 +13,9 @@ public class IndexJobStore {
     private static final List<IndexJobStatus> ACTIVE = List.of(IndexJobStatus.QUEUED, IndexJobStatus.RUNNING);
 
     private final IndexJobRepository jobs;
-    private final CodeChunkRepository chunks;
 
-    public IndexJobStore(IndexJobRepository jobs, CodeChunkRepository chunks) {
+    public IndexJobStore(IndexJobRepository jobs) {
         this.jobs = jobs;
-        this.chunks = chunks;
     }
 
     @Transactional(readOnly = true)
@@ -60,14 +57,10 @@ public class IndexJobStore {
     }
 
     @Transactional
-    public void complete(String id, List<PreparedChunk> preparedChunks, int filesSeen, int filesIndexed,
-                         int filesSkipped, long indexedBytes) {
+    public void complete(String id, int filesSeen, int filesIndexed, int filesSkipped,
+                         int chunksWritten, long indexedBytes) {
         IndexJobEntity job = jobs.findById(id).orElseThrow(() -> new EntityNotFoundException("Index job not found"));
-        List<CodeChunkEntity> entities = preparedChunks.stream().map(item -> new CodeChunkEntity(job,
-                job.getGithubRepositoryId(), job.getGithubUserId(), job.getBranchName(), job.getCommitSha(),
-                item.chunk(), item.path(), item.blobSha())).toList();
-        chunks.saveAll(entities);
-        job.succeed(filesSeen, filesIndexed, filesSkipped, preparedChunks.size(), indexedBytes);
+        job.succeed(filesSeen, filesIndexed, filesSkipped, chunksWritten, indexedBytes);
     }
 
     @Transactional
@@ -83,8 +76,5 @@ public class IndexJobStore {
         List<IndexJobEntity> interrupted = jobs.findAllByStatusIn(ACTIVE);
         for (IndexJobEntity job : interrupted) job.fail("SERVER_RESTARTED");
         return interrupted.size();
-    }
-
-    public record PreparedChunk(String path, String blobSha, CodeChunker.CodeChunk chunk) {
     }
 }
