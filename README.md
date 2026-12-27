@@ -153,8 +153,9 @@ Copy `.env.example` as a reference. Spring Boot and the AI service read process 
 | `AI_SERVICE_URL` | `http://localhost:8001` |
 | `AI_SERVICE_API_KEY` | Must match the AI service key |
 | `AI_SERVICE_CONNECT_TIMEOUT_SECONDS` | `3` |
-| `AI_SERVICE_TIMEOUT_SECONDS` | `120` (index and ask) |
+| `AI_SERVICE_TIMEOUT_SECONDS` | `120` (ask) |
 | `AI_SERVICE_SEARCH_TIMEOUT_SECONDS` | `30` |
+| `AI_SERVICE_INDEX_TIMEOUT_SECONDS` | `300` (index) |
 | `INDEX_MAX_FILES` | `500` |
 | `INDEX_MAX_FILE_BYTES` | `262144` |
 | `INDEX_MAX_TOTAL_BYTES` | `10485760` |
@@ -179,7 +180,7 @@ Vite server-only variable:
 | `OLLAMA_BASE_URL` | `http://localhost:11434`; must be a loopback address for Ollama |
 | `AI_EMBEDDING_MODEL` | `nomic-embed-text` |
 | `AI_CONTEXT_VERSION` | `path-symbol-v1` |
-| `CHROMA_HOST` | `localhost` |
+| `CHROMA_HOST` | `localhost`; must be a loopback address |
 | `CHROMA_PORT` | `8000` |
 | `AI_CHROMA_COLLECTION` | `askrepo-code-chunks-ai` |
 | `AI_EMBEDDING_BATCH_SIZE` | `32` (allowed 1–128) |

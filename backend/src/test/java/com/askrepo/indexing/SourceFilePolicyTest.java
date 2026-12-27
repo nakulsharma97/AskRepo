@@ -26,4 +26,36 @@ class SourceFilePolicyTest {
         assertThat(policy.evaluateContent("class Example {}".getBytes(StandardCharsets.UTF_8)).text())
                 .isEqualTo("class Example {}");
     }
+
+    @Test
+    void rejectsSecretsInCodeDeclarationsEnvPrefixedNamesAndJsonOrYamlKeys() {
+        for (String content : new String[]{
+                "String password = \"s3cr3tP4ssw0rdValue\";",
+                "private static final String DB_PASSWORD = \"realProductionValue123\";",
+                "const apiKey = `abc123xyz789`;",
+                "DB_PASSWORD=realProductionValue123",
+                "export MYSQL_ROOT_PASSWORD=realProductionValue123",
+                "{\"database\": {\"password\": \"hunter2secretvalue\"}}",
+                "db_password: realProductionValue123",
+                "spring.datasource.password=realProductionValue123"}) {
+            assertThat(policy.evaluateContent(content.getBytes(StandardCharsets.UTF_8)).reason())
+                    .as(content).isEqualTo("LIKELY_SECRET");
+        }
+    }
+
+    @Test
+    void acceptsHarmlessSecretPlaceholders() {
+        for (String content : new String[]{
+                "String password = \"\";",
+                "String password = \"changeme\";",
+                "DB_PASSWORD=replace-with-a-local-secret",
+                "DB_PASSWORD=${DB_PASSWORD}",
+                "password: \"your-password-here\"",
+                "password: changeme",
+                "{\"password\": \"<your password>\"}",
+                "String token = \"example-token-value\";"}) {
+            assertThat(policy.evaluateContent(content.getBytes(StandardCharsets.UTF_8)).eligible())
+                    .as(content).isTrue();
+        }
+    }
 }

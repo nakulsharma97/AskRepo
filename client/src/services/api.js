@@ -17,6 +17,9 @@ function fallbackMessage(status, code) {
   if (code === 'GITHUB_RATE_LIMITED' || status === 429) {
     return 'GitHub or the indexing queue is busy. Wait a little and try again.'
   }
+  if (code === 'EMBEDDING_SERVICE_UNAVAILABLE') {
+    return 'The local embedding service or vector store is unavailable. Start Ollama and Chroma, confirm the embedding model is installed, then retry indexing.'
+  }
   if (status === 403) {
     return 'The request was blocked by a security check. Reload the page and try again.'
   }

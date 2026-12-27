@@ -26,6 +26,8 @@ class AiServiceClientTest {
     private HttpServer server;
     private final AtomicReference<String> lastAuthorization = new AtomicReference<>();
     private final AtomicReference<String> lastBody = new AtomicReference<>();
+    private final AtomicReference<String> lastUpgrade = new AtomicReference<>();
+    private final AtomicReference<String> lastHttp2Settings = new AtomicReference<>();
     private volatile int status = 200;
     private volatile String responseBody = "{}";
 
@@ -43,6 +45,8 @@ class AiServiceClientTest {
 
     private void handle(HttpExchange exchange) throws IOException {
         lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+        lastUpgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
+        lastHttp2Settings.set(exchange.getRequestHeaders().getFirst("HTTP2-Settings"));
         lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -56,6 +60,30 @@ class AiServiceClientTest {
                 .withProperty("askrepo.ai-service.base-url", "http://127.0.0.1:" + server.getAddress().getPort())
                 .withProperty("askrepo.ai-service.api-key", "test-token");
         return new AiServiceClient(environment, objectMapper);
+    }
+
+    @Test
+    void rejectsMissingServiceApiKeyAtStartup() {
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("askrepo.ai-service.base-url", "http://127.0.0.1:" + server.getAddress().getPort());
+
+        assertThatThrownBy(() -> new AiServiceClient(environment, objectMapper))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("AI_SERVICE_API_KEY");
+    }
+
+    @Test
+    void sendsHttp11RequestWithoutUpgradeHeaderAndDeliversBody() throws IOException {
+        responseBody = "{\"indexedModel\":\"nomic-embed-text+path-symbol-v1\",\"chunkCount\":1}";
+
+        AiServiceClient.IndexResult result = client().indexFiles("123", 42, "main", "a".repeat(40),
+                List.of(new AiServiceClient.IndexFile("src/A.java", "blob", "class A {}")));
+
+        assertThat(result.chunkCount()).isEqualTo(1);
+        assertThat(lastUpgrade.get()).isNull();
+        assertThat(lastHttp2Settings.get()).isNull();
+        JsonNode body = objectMapper.readTree(lastBody.get());
+        assertThat(body.path("files").get(0).path("content").asText()).isEqualTo("class A {}");
     }
 
     @Test

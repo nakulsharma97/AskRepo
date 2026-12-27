@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from .config import is_loopback_host
 from .errors import ApiError
 
 
@@ -29,6 +30,11 @@ class ChromaVectorStore:
     def _get_collection(self) -> Any:
         if self._collection is not None:
             return self._collection
+        if not is_loopback_host(self.host):
+            raise ApiError(
+                503, "EMBEDDING_SERVICE_UNAVAILABLE",
+                "The local vector store endpoint must be a loopback address.",
+            )
         try:
             import chromadb
 

@@ -24,29 +24,39 @@ import java.util.Map;
 public class AiServiceClient {
     private final RestClient client;
     private final RestClient searchClient;
+    private final RestClient indexClient;
     private final ObjectMapper objectMapper;
 
     public AiServiceClient(Environment environment, ObjectMapper objectMapper) {
         String baseUrl = environment.getProperty("askrepo.ai-service.base-url", "http://localhost:8001");
-        String apiKey = environment.getProperty("askrepo.ai-service.api-key", "");
+        String apiKey = environment.getProperty("askrepo.ai-service.api-key", "").trim();
+        if (apiKey.isEmpty()) {
+            throw new IllegalStateException(
+                    "AI_SERVICE_API_KEY is missing. Set AI_SERVICE_API_KEY to the same value used by the AI service.");
+        }
         long connectTimeout = environment.getProperty(
                 "askrepo.ai-service.connect-timeout-seconds", Long.class, 3L);
         long readTimeout = environment.getProperty("askrepo.ai-service.timeout-seconds", Long.class, 120L);
         long searchTimeout = environment.getProperty(
                 "askrepo.ai-service.search-timeout-seconds", Long.class, 30L);
+        long indexTimeout = environment.getProperty(
+                "askrepo.ai-service.index-timeout-seconds", Long.class, 300L);
         this.objectMapper = objectMapper;
         this.client = buildClient(baseUrl, apiKey, connectTimeout, readTimeout);
         this.searchClient = buildClient(baseUrl, apiKey, connectTimeout, searchTimeout);
+        this.indexClient = buildClient(baseUrl, apiKey, connectTimeout, indexTimeout);
     }
 
     AiServiceClient(RestClient client, RestClient searchClient, ObjectMapper objectMapper) {
         this.client = client;
         this.searchClient = searchClient;
+        this.indexClient = client;
         this.objectMapper = objectMapper;
     }
 
     private static RestClient buildClient(String baseUrl, String apiKey, long connectSeconds, long readSeconds) {
         HttpClient httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(Math.max(1, connectSeconds)))
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
@@ -83,7 +93,7 @@ public class AiServiceClient {
         body.put("commitSha", commitSha);
         body.put("files", files);
         try {
-            JsonNode response = client.post().uri("/index").body(body).retrieve().body(JsonNode.class);
+            JsonNode response = indexClient.post().uri("/index").body(body).retrieve().body(JsonNode.class);
             int chunkCount = response == null ? 0 : response.path("chunkCount").asInt(0);
             return new IndexResult(chunkCount);
         } catch (RestClientResponseException exception) {

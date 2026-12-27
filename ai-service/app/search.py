@@ -79,6 +79,22 @@ class Candidate:
     content: str
 
 
+def _location_key(candidate: Candidate) -> tuple[str, int, int, str]:
+    return (candidate.file_path, candidate.line_start, candidate.line_end, candidate.commit_sha)
+
+
+def unique_candidates(candidates: list[Candidate]) -> list[Candidate]:
+    seen: set[tuple[str, int, int, str]] = set()
+    unique: list[Candidate] = []
+    for candidate in candidates:
+        key = _location_key(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(candidate)
+    return unique
+
+
 def rank(
     question: str,
     candidates: list[Candidate],
@@ -104,8 +120,18 @@ def rank(
             + (0.12 if source_file else 0.0)
         )
         ranked.append((candidate, clamp(score)))
-    ranked.sort(key=lambda item: (-item[1], item[0].file_path, item[0].line_start))
-    return ranked[:limit]
+    ranked.sort(key=lambda item: (-item[1], item[0].file_path, item[0].line_start, item[0].id))
+    deduped: list[tuple[Candidate, float]] = []
+    seen: set[tuple[str, int, int, str]] = set()
+    for candidate, score in ranked:
+        key = _location_key(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append((candidate, score))
+        if len(deduped) >= limit:
+            break
+    return deduped
 
 
 def bm25_scores(question: str, documents: list[list[str]], k1: float = 1.5, b: float = 0.75) -> list[float]:
@@ -192,14 +218,13 @@ class SearchService:
                 clamp(1.0 - distance),
             )
 
-        scoped_ids: list[str] = []
         scoped_candidates: list[Candidate] = []
         for item in scoped_chunks:
             candidate = self._candidate(item, request)
             if candidate is None:
                 continue
-            scoped_ids.append(candidate.id)
             scoped_candidates.append(candidate)
+        scoped_candidates = unique_candidates(scoped_candidates)
 
         corpus = [token_list(candidate.content) for candidate in scoped_candidates]
         scores = bm25_scores(question, corpus)

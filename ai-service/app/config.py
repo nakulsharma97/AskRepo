@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 MAX_EMBEDDING_BATCH_SIZE = 128
 MAX_FILES_PER_REQUEST = 500
@@ -9,8 +10,38 @@ MAX_FILE_BYTES = 262_144
 MAX_TOTAL_BYTES = 10_485_760
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
 class ConfigError(ValueError):
     pass
+
+
+def _hostname(value: str) -> str | None:
+    try:
+        parsed = urlparse(value.strip() if "://" in value else "//" + value.strip())
+        hostname = parsed.hostname
+    except ValueError:
+        return None
+    return None if hostname is None else hostname.lower()
+
+
+def is_loopback_host(host: str) -> bool:
+    hostname = _hostname(host)
+    return hostname is not None and hostname in _LOOPBACK_HOSTS
+
+
+def is_loopback_url(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in {"http", "https"}
+        and parsed.username is None
+        and parsed.hostname is not None
+        and parsed.hostname.lower() in _LOOPBACK_HOSTS
+    )
 
 
 @dataclass(frozen=True)
@@ -39,6 +70,10 @@ class Settings:
             raise ConfigError("AI_CHAT_PROVIDER must be ollama or gemini")
         if self.chat_provider == "gemini" and not self.gemini_api_key.strip():
             raise ConfigError("GEMINI_API_KEY is required when AI_CHAT_PROVIDER=gemini")
+        if not is_loopback_url(self.ollama_base_url):
+            raise ConfigError("OLLAMA_BASE_URL must be a loopback address")
+        if not is_loopback_host(self.chroma_host):
+            raise ConfigError("CHROMA_HOST must be a loopback address")
         if self.embedding_batch_size < 1 or self.embedding_batch_size > MAX_EMBEDDING_BATCH_SIZE:
             raise ConfigError("embedding batch size must be between 1 and 128")
         if self.chunk_chars < 256 or self.chunk_chars > 10_000:

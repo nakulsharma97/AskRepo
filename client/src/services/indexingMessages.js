@@ -19,7 +19,16 @@ export function indexFailureMessage(code) {
       return 'The indexing queue is busy. Wait for active jobs to finish, then retry.'
     case 'SERVER_RESTARTED':
       return 'The server restarted before indexing finished. Start a new indexing job.'
+    case 'EMBEDDING_SERVICE_UNAVAILABLE':
+      return 'The local embedding service or vector store is unavailable. Start Ollama and Chroma, confirm the embedding model is installed, then retry indexing.'
     default:
       return 'Indexing did not complete. Check your GitHub connection and try again.'
   }
+}
+
+export function indexSuccessNote(job) {
+  if (job?.status === 'SUCCEEDED' && job.filesIndexed === 0) {
+    return 'No indexable files were found. The repository may contain only files that were skipped as binary, generated, too large, or likely to contain secrets.'
+  }
+  return ''
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import Icon from './Icon.jsx'
 import { askRepository, getBranches, getIndexJob, getRepositoryIndexStatus, searchRepository, startIndexJob } from '../services/api.js'
 import RepositoryAnswerPanel from './RepositoryAnswerPanel.js'
-import { indexFailureMessage } from '../services/indexingMessages.js'
+import { indexFailureMessage, indexSuccessNote } from '../services/indexingMessages.js'
 
 function RepositoryCard({ repository, csrf }) {
   const [showIndexer, setShowIndexer] = useState(false)
@@ -19,11 +19,13 @@ function RepositoryCard({ repository, csrf }) {
   const [jobLoading, setJobLoading] = useState(false)
   const [error, setError] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
-  const [question, setQuestion] = useState('')
+  const [searchQuestion, setSearchQuestion] = useState('')
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
   const [searchResponse, setSearchResponse] = useState(null)
   const [askOpen, setAskOpen] = useState(false)
+  const [askQuestion, setAskQuestion] = useState('')
+  const [pollError, setPollError] = useState('')
   const [askLoading, setAskLoading] = useState(false)
   const [askError, setAskError] = useState('')
   const [answerResponse, setAnswerResponse] = useState(null)
@@ -40,6 +42,9 @@ function RepositoryCard({ repository, csrf }) {
 
   async function openIndexer() {
     setShowIndexer(true)
+    setJob(null)
+    setError('')
+    setPollError('')
     setBranchLoading(true)
     setBranchError('')
     try {
@@ -77,8 +82,10 @@ function RepositoryCard({ repository, csrf }) {
     if (!csrf || !branch) return
     setJobLoading(true)
     setError('')
+    setPollError('')
     try {
       setJob(await startIndexJob(repository.githubRepositoryId, branch, csrf))
+      setShowIndexer(false)
     } catch (requestError) {
       setError(requestError.message || 'The indexing job could not be started.')
     } finally {
@@ -88,12 +95,12 @@ function RepositoryCard({ repository, csrf }) {
 
   async function submitSearch(event) {
     event.preventDefault()
-    if (!csrf || !question.trim()) return
+    if (!csrf || !searchQuestion.trim()) return
     setSearchLoading(true)
     setSearchError('')
     setSearchResponse(null)
     try {
-      setSearchResponse(await searchRepository(repository.githubRepositoryId, question.trim(), 8, csrf))
+      setSearchResponse(await searchRepository(repository.githubRepositoryId, searchQuestion.trim(), 8, csrf))
     } catch (requestError) {
       setSearchError(requestError.message || 'Code search could not be completed.')
     } finally {
@@ -103,12 +110,12 @@ function RepositoryCard({ repository, csrf }) {
 
   async function submitQuestion(event) {
     event.preventDefault()
-    if (!csrf || !question.trim()) return
+    if (!csrf || !askQuestion.trim()) return
     setAskLoading(true)
     setAskError('')
     setAnswerResponse(null)
     try {
-      setAnswerResponse(await askRepository(repository.githubRepositoryId, question.trim(), 6, csrf))
+      setAnswerResponse(await askRepository(repository.githubRepositoryId, askQuestion.trim(), 6, csrf))
     } catch (requestError) {
       setAskError(requestError.message || 'AskRepo could not answer this question.')
     } finally {
@@ -122,26 +129,41 @@ function RepositoryCard({ repository, csrf }) {
   useEffect(() => {
     if (!currentJob || !['QUEUED', 'RUNNING'].includes(currentJob.status)) return undefined
     let active = true
-    const timer = window.setTimeout(async () => {
+    let timer
+    const jobId = currentJob.id
+
+    async function poll() {
+      let keepPolling = true
       try {
-        const updated = await getIndexJob(currentJob.id)
-        if (active) setJob(updated)
-        if (active && !['QUEUED', 'RUNNING'].includes(updated.status)) {
-          const refreshed = await getRepositoryIndexStatus(repository.githubRepositoryId)
-          if (active) setIndexStatus(refreshed)
+        const updated = await getIndexJob(jobId)
+        if (!active) return
+        setPollError('')
+        if (!['QUEUED', 'RUNNING'].includes(updated.status)) {
+          keepPolling = false
+          try {
+            const refreshed = await getRepositoryIndexStatus(repository.githubRepositoryId)
+            if (!active) return
+            setIndexStatus(refreshed)
+          } catch (requestError) {
+            if (active) setPollError(requestError.message || 'Index status could not be refreshed.')
+          }
         }
+        if (!active) return
+        setJob(updated)
       } catch (requestError) {
-        if (active) {
-          setError(requestError.message || 'The indexing status could not be refreshed.')
-          setJob(current => current ? { ...current } : current)
-        }
+        if (active) setPollError(requestError.message || 'The indexing status could not be refreshed.')
       }
-    }, 1500)
+      if (active && keepPolling) {
+        timer = window.setTimeout(poll, 1500)
+      }
+    }
+
+    timer = window.setTimeout(poll, 1500)
     return () => {
       active = false
       window.clearTimeout(timer)
     }
-  }, [currentJob, repository.githubRepositoryId])
+  }, [currentJob?.id, currentJob?.status, repository.githubRepositoryId])
 
   return (
     <article className="repository-card">
@@ -177,18 +199,18 @@ function RepositoryCard({ repository, csrf }) {
       {askOpen && <form className="search-panel" onSubmit={submitQuestion}>
         <label htmlFor={`ask-${repository.githubRepositoryId}`}>Ask a question about indexed code</label>
         <p className="indexer-help">Answers use this repository’s latest completed index snapshot. If none exists, index the repository first. Each answer shows the branch and commit it used.</p>
-        <textarea id={`ask-${repository.githubRepositoryId}`} value={question} maxLength={1000} rows={2}
-          placeholder="How does GitHub OAuth login work?" onChange={event => setQuestion(event.target.value)} />
-        <button className="button button-primary" type="submit" disabled={!question.trim() || !csrf || askLoading}>
+        <textarea id={`ask-${repository.githubRepositoryId}`} value={askQuestion} maxLength={1000} rows={2}
+          placeholder="How does GitHub OAuth login work?" onChange={event => setAskQuestion(event.target.value)} />
+        <button className="button button-primary" type="submit" disabled={!askQuestion.trim() || !csrf || askLoading}>
           {askLoading ? <><span className="loading-spinner" /> Generating answer…</> : 'Answer from repository code'}
         </button>
         <RepositoryAnswerPanel loading={askLoading} error={askError} response={answerResponse} repositoryUrl={repository.url} />
       </form>}
       {searchOpen && <form className="search-panel" onSubmit={submitSearch}>
         <label htmlFor={`search-${repository.githubRepositoryId}`}>Ask a question about this repository</label>
-        <textarea id={`search-${repository.githubRepositoryId}`} value={question} maxLength={1000} rows={2}
-          placeholder="Where is authentication configured?" onChange={event => setQuestion(event.target.value)} />
-        <button className="button button-primary" type="submit" disabled={!question.trim() || !csrf || searchLoading}>
+        <textarea id={`search-${repository.githubRepositoryId}`} value={searchQuestion} maxLength={1000} rows={2}
+          placeholder="Where is authentication configured?" onChange={event => setSearchQuestion(event.target.value)} />
+        <button className="button button-primary" type="submit" disabled={!searchQuestion.trim() || !csrf || searchLoading}>
           {searchLoading ? <><span className="loading-spinner" /> Searching…</> : 'Find relevant code'}
         </button>
         {searchError && <div className="indexer-error" role="alert">{searchError}</div>}
@@ -218,9 +240,11 @@ function RepositoryCard({ repository, csrf }) {
         <div className="index-job-heading"><strong>{currentJob.status === 'SUCCEEDED' ? 'Index complete' : currentJob.status === 'FAILED' ? 'Index failed' : currentJob.status === 'QUEUED' ? 'Queued for indexing' : 'Indexing repository'}</strong><span>{currentJob.status}</span></div>
         <div className="index-job-counts">{currentJob.filesIndexed}/{currentJob.filesSeen} files · {currentJob.chunksWritten} chunks · {currentJob.filesSkipped} skipped</div>
         {currentJob.branch && <small>{currentJob.branch}{currentJob.commitSha ? ` · ${currentJob.commitSha}` : ''}</small>}
+        {currentJob.status === 'SUCCEEDED' && indexSuccessNote(currentJob) && <div className="indexer-help" role="status">{indexSuccessNote(currentJob)}</div>}
+        {pollError && <div className="indexer-error" role="alert">{pollError}</div>}
         {currentJob.status === 'FAILED' && <div className="indexer-error">{indexFailureMessage(currentJob.errorCode)}</div>}
         {currentJob.status === 'FAILED' && indexStatus?.latestSuccessfulSnapshot && <div className="indexer-help">The previous completed snapshot remains available for Q&amp;A ({indexStatus.latestSuccessfulSnapshot.branch} · {indexStatus.latestSuccessfulSnapshot.commitSha}).</div>}
-        {currentJob.status === 'FAILED' && <button className="button button-secondary retry-index-button" type="button" onClick={() => { setJob(null); setShowIndexer(true); setError('') }}>Try another indexing job</button>}
+        {currentJob.status === 'FAILED' && <button className="button button-secondary retry-index-button" type="button" onClick={openIndexer}>Try another indexing job</button>}
       </div>}
       {error && <div className="indexer-error" role="alert">{error}</div>}
     </article>

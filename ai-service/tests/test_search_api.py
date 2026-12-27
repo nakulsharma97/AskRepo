@@ -66,14 +66,14 @@ class ScopedStore:
         ]
 
 
-def record(user_id, repo_id, commit, path, content, distance=0.1):
+def record(user_id, repo_id, commit, path, content, distance=0.1, branch="main"):
     return {
-        "id": f"{user_id}-{repo_id}-{commit}-{path}",
+        "id": f"{user_id}-{repo_id}-{commit}-{branch}-{path}",
         "document": content,
         "metadata": {
             "githubUserId": user_id,
             "repositoryId": str(repo_id),
-            "branch": "main",
+            "branch": branch,
             "commitSha": commit,
             "filePath": path,
             "lineStart": 1,
@@ -129,6 +129,23 @@ def test_search_uses_scope_filter_and_never_returns_other_users_code():
             {"commitSha": a},
         ]
     }
+
+
+def test_search_deduplicates_chunks_from_two_branches_sharing_commit():
+    a = "a" * 40
+    records = [
+        record("user-a", 42, a, "src/Auth.java", "public void authenticate() {}", branch="main"),
+        record("user-a", 42, a, "src/Auth.java", "public void authenticate() {}", branch="release"),
+    ]
+    client, _ = make_client(ScopedStore(records=records))
+
+    response = client.post("/search", json=search_payload(question="authenticate"),
+                           headers={"Authorization": "Bearer secret"})
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert len(results) == 1
+    assert results[0]["filePath"] == "src/Auth.java"
 
 
 def test_search_drops_leaked_vector_hits_with_wrong_scope():

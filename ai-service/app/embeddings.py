@@ -4,6 +4,7 @@ from typing import Protocol
 
 import httpx
 
+from .config import is_loopback_url
 from .errors import ApiError
 
 
@@ -20,6 +21,11 @@ class OllamaEmbeddings:
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        if not is_loopback_url(self.base_url):
+            raise ApiError(
+                503, "EMBEDDING_SERVICE_UNAVAILABLE",
+                "The local embedding endpoint must be a loopback address.",
+            )
         url = f"{self.base_url}/api/embed"
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:

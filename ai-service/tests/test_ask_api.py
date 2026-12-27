@@ -268,6 +268,33 @@ def test_loopback_endpoint_check():
     assert not is_local_endpoint("https://example.com")
 
 
+def test_settings_reject_non_loopback_ollama_and_chroma():
+    with pytest.raises(ConfigError):
+        settings(ollama_base_url="https://remote.example.com").validate()
+    with pytest.raises(ConfigError):
+        settings(chroma_host="chroma.example.com").validate()
+    with pytest.raises(ConfigError):
+        settings(ollama_base_url="http://user:pass@localhost:11434").validate()
+
+
+def test_embeddings_reject_non_loopback_endpoint():
+    from app.embeddings import OllamaEmbeddings
+
+    embedder = OllamaEmbeddings("http://remote.example.com", "nomic-embed-text")
+    with pytest.raises(ApiError) as error:
+        embedder.embed_batch(["text"])
+    assert error.value.code == "EMBEDDING_SERVICE_UNAVAILABLE"
+
+
+def test_chroma_rejects_non_loopback_host():
+    from app.vector_store import ChromaVectorStore
+
+    store = ChromaVectorStore("chroma.example.com", 8000, "askrepo-code-chunks-ai")
+    with pytest.raises(ApiError) as error:
+        store.get_where({})
+    assert error.value.code == "EMBEDDING_SERVICE_UNAVAILABLE"
+
+
 def test_gemini_is_opt_in_config_option(monkeypatch):
     monkeypatch.setenv("AI_SERVICE_API_KEY", "secret")
     monkeypatch.setenv("AI_CHAT_PROVIDER", "gemini")

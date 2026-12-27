@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
-from .config import Settings
+from .config import Settings, is_loopback_url
 from .errors import ApiError
 
 SYSTEM_PROMPT = """\
@@ -18,21 +17,8 @@ and insufficientEvidence=true when the supplied context does not answer the ques
 Do not include file paths or line numbers in the answer; the application adds verified citations.
 """
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
-
-
 def is_local_endpoint(endpoint: str) -> bool:
-    try:
-        parsed = urlparse(endpoint)
-        host = parsed.hostname
-        return (
-            parsed.scheme in {"http", "https"}
-            and parsed.username is None
-            and host is not None
-            and host.lower() in _LOOPBACK_HOSTS
-        )
-    except ValueError:
-        return False
+    return is_loopback_url(endpoint)
 
 
 class GeneratedAnswer(BaseModel):

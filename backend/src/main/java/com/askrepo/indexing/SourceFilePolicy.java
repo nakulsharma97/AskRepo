@@ -27,9 +27,16 @@ public class SourceFilePolicy {
     private static final Pattern PRIVATE_KEY = Pattern.compile(
             "-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"
     );
-    private static final Pattern ASSIGNED_SECRET = Pattern.compile(
-            "(?im)^\\s*(?:api[_-]?(?:key|secret|token)|client[_-]?secret|password|secret|token)\\s*[:=]\\s*['\"]([^'\"\\r\\n]{12,})['\"]\\s*(?:#.*)?$"
-    );
+    private static final String SECRET_NAME =
+            "(?:[A-Za-z0-9]+[_.-])*[A-Za-z0-9]*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key"
+            + "|private[_-]?key|client[_-]?secret|credentials|credential|passphrase|password|passwd"
+            + "|secret|token)(?:[_-](?:value|val|text|string|str))?";
+    private static final Pattern SECRET_NAME_PATTERN = Pattern.compile("(?i)" + SECRET_NAME);
+    private static final Pattern QUOTED_SECRET = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_])[\"']?" + SECRET_NAME
+            + "[\"']?\\s*[:=]\\s*(['\"`])([^'\"`\\r\\n]{8,})\\1");
+    private static final Pattern UNQUOTED_ASSIGNMENT = Pattern.compile(
+            "(?m)^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\\s*([:=])\\s*([^\\s'\"#(){}\\[\\];]{8,})\\s*(?:#.*)?$");
 
     public PathDecision evaluatePath(String path) {
         if (path == null || path.isBlank() || path.startsWith("/")
@@ -75,10 +82,74 @@ public class SourceFilePolicy {
             return ContentDecision.reject("BINARY_CONTENT");
         }
         if (TOKEN.matcher(content).find() || PRIVATE_KEY.matcher(content).find()
-                || ASSIGNED_SECRET.matcher(content).find()) {
+                || containsAssignedSecret(content)) {
             return ContentDecision.reject("LIKELY_SECRET");
         }
         return ContentDecision.accept(content);
+    }
+
+    private boolean containsAssignedSecret(String content) {
+        var quoted = QUOTED_SECRET.matcher(content);
+        while (quoted.find()) {
+            if (!isPlaceholder(quoted.group(2))) {
+                return true;
+            }
+        }
+        var unquoted = UNQUOTED_ASSIGNMENT.matcher(content);
+        while (unquoted.find()) {
+            String key = unquoted.group(1);
+            String delimiter = unquoted.group(2);
+            String value = unquoted.group(3);
+            if (!SECRET_NAME_PATTERN.matcher(key).matches()) {
+                continue;
+            }
+            if (delimiter.equals("=") && !(isEnvStyleKey(key) || key.contains("."))) {
+                continue;
+            }
+            if (!isPlaceholder(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isEnvStyleKey(String key) {
+        return key.equals(key.toUpperCase(Locale.ROOT)) && key.matches("[A-Z][A-Z0-9_]*");
+    }
+
+    private boolean isPlaceholder(String rawValue) {
+        String value = rawValue.trim();
+        if (value.length() < 8) {
+            return true;
+        }
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("${") || lower.startsWith("{{") || lower.startsWith("$(")
+                || lower.startsWith("$env:")
+                || (value.startsWith("<") && value.endsWith(">"))
+                || (value.startsWith("%") && value.endsWith("%"))
+                || (value.startsWith("[") && value.endsWith("]"))) {
+            return true;
+        }
+        if (value.matches("[A-Z][A-Za-z0-9]*(?:Str|String|Int|Integer|Long|Bool|Boolean)")) {
+            return true;
+        }
+        if (lower.contains("your_") || lower.contains("your-") || lower.contains("your.")
+                || lower.contains("replace-with") || lower.contains("replace_with")
+                || lower.contains("replaceme") || lower.contains("change-me")
+                || lower.contains("changeme") || lower.contains("placeholder")
+                || lower.contains("example") || lower.contains("sample")
+                || lower.contains("dummy") || lower.contains("fake") || lower.contains("mock")
+                || lower.contains("not-a-secret") || lower.contains("not_a_secret")
+                || lower.contains("redacted") || lower.contains("todo") || lower.contains("xxxx")) {
+            return true;
+        }
+        if (lower.equals("password") || lower.equals("secret") || lower.equals("token")
+                || lower.equals("test") || lower.equals("none") || lower.equals("null")
+                || lower.equals("true") || lower.equals("false")
+                || lower.equals("changeit") || lower.equals("default")) {
+            return true;
+        }
+        return value.matches("(?i)^(?:\\*+|x+|0+|-+|_+|\\.+)$");
     }
 
     private boolean hasParentSegment(String path) {
