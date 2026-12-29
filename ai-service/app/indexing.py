@@ -118,7 +118,7 @@ class IndexingService:
             ]
         }
         existing = self.vector_store.existing_ids(ids)
-        previous_chunks = self.vector_store.get_where(scope)
+        previous_chunks = self.vector_store.get_where(scope, include_embeddings=True)
         obsolete = [chunk["id"] for chunk in previous_chunks if chunk["id"] not in ids]
         written: set[str] = set()
         current_batch: list[str] = []
@@ -139,6 +139,16 @@ class IndexingService:
                 written.update(partially_written.difference(existing))
             except Exception:
                 logger.exception("Could not determine whether the failed indexing batch wrote vectors.")
+            if previous_chunks:
+                try:
+                    self.vector_store.upsert(
+                        ids=[chunk["id"] for chunk in previous_chunks],
+                        embeddings=[chunk["embedding"] for chunk in previous_chunks],
+                        documents=[chunk["document"] for chunk in previous_chunks],
+                        metadatas=[chunk["metadata"] for chunk in previous_chunks],
+                    )
+                except Exception:
+                    logger.exception("Could not restore the previous index snapshot.")
             if written:
                 try:
                     self.vector_store.delete(list(written))

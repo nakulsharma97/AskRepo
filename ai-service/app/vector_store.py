@@ -17,7 +17,9 @@ class VectorStore(Protocol):
 
     def query(self, embedding: list[float], where: dict, limit: int) -> list[dict[str, Any]]: ...
 
-    def get_where(self, where: dict, limit: int | None = None) -> list[dict[str, Any]]: ...
+    def get_where(
+        self, where: dict, limit: int | None = None, include_embeddings: bool = False,
+    ) -> list[dict[str, Any]]: ...
 
     def existing_ids(self, ids: list[str]) -> set[str]: ...
 
@@ -131,10 +133,15 @@ class ChromaVectorStore:
                 "Vector store is unavailable.", True,
             ) from exc
 
-    def get_where(self, where: dict, limit: int | None = None) -> list[dict[str, Any]]:
+    def get_where(
+        self, where: dict, limit: int | None = None, include_embeddings: bool = False,
+    ) -> list[dict[str, Any]]:
         collection = self._get_collection()
         try:
-            kwargs: dict[str, Any] = {"where": where, "include": ["documents", "metadatas"]}
+            include = ["documents", "metadatas"]
+            if include_embeddings:
+                include.append("embeddings")
+            kwargs: dict[str, Any] = {"where": where, "include": include}
             if limit is not None:
                 kwargs["limit"] = limit
             result = collection.get(**kwargs)
@@ -146,11 +153,16 @@ class ChromaVectorStore:
         ids = result.get("ids") or []
         documents = result.get("documents") or []
         metadatas = result.get("metadatas") or []
-        return [
-            {
+        vectors = result.get("embeddings")
+        records = []
+        for index, item_id in enumerate(ids):
+            record = {
                 "id": item_id,
                 "document": documents[index] if index < len(documents) else "",
                 "metadata": metadatas[index] if index < len(metadatas) else {},
             }
-            for index, item_id in enumerate(ids)
-        ]
+            if include_embeddings and vectors is not None and index < len(vectors):
+                vector = vectors[index]
+                record["embedding"] = vector.tolist() if hasattr(vector, "tolist") else vector
+            records.append(record)
+        return records

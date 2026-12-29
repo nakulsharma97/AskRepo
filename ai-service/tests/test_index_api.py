@@ -47,7 +47,7 @@ class FakeStore:
     def existing_ids(self, ids):
         return {item_id for item_id in ids if item_id in self.records}
 
-    def get_where(self, where, limit=None):
+    def get_where(self, where, limit=None, include_embeddings=False):
         records = [
             {"id": item_id, **record}
             for item_id, record in self.records.items()
@@ -206,6 +206,14 @@ class PartialFailingUpsertStore(FakeStore):
             self.records[item_id] = {"embedding": embedding, "document": document, "metadata": metadata}
 
 
+class PartialFailingDeleteStore(FakeStore):
+    def delete(self, ids):
+        if ids:
+            super().delete(ids[:1])
+            raise ApiError(503, "EMBEDDING_SERVICE_UNAVAILABLE", "Vector store is unavailable.")
+        super().delete(ids)
+
+
 def test_embedding_failure_stores_no_partial_chunks():
     store = FakeStore()
     app = create_app(settings(), embedder=FailingEmbedder(fail_on=2), vector_store=store)
@@ -284,6 +292,31 @@ def test_partial_batch_failure_removes_new_vectors_but_preserves_existing_ids():
     assert store.records == previous
     assert store.deleted
     assert keep_id not in store.deleted
+
+
+def test_failed_stale_cleanup_restores_the_previous_snapshot():
+    seed_store = FakeStore()
+    seed_client = TestClient(create_app(settings(), embedder=FakeEmbedder(), vector_store=seed_store))
+    headers = {"Authorization": "Bearer secret"}
+    first_body = payload()
+    first_body["files"].append({
+        "filePath": "src/Removed.java",
+        "blobSha": "c" * 40,
+        "content": "class Removed {}\n",
+    })
+    assert seed_client.post("/index", json=first_body, headers=headers).status_code == 200
+    previous = dict(seed_store.records)
+
+    store = PartialFailingDeleteStore()
+    store.records = dict(previous)
+    client = TestClient(create_app(settings(), embedder=FakeEmbedder(), vector_store=store))
+    changed_body = payload()
+    changed_body["files"][0]["content"] = "class Auth {}\n"
+
+    response = client.post("/index", json=changed_body, headers=headers)
+
+    assert response.status_code == 503
+    assert store.records == previous
 
 
 def test_index_rejects_model_mismatch():
