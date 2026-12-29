@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 
 from .config import ConfigError, Settings
 from .embedding_text import build as build_embedding_text
 from .chunker import chunk as chunk_code
 from .errors import ApiError
 from .schemas import FileInput, IndexRequest, IndexResponse, IndexedChunk
+
+logger = logging.getLogger(__name__)
 
 
 def vector_id(
@@ -106,23 +109,41 @@ class IndexingService:
             embeddings = self.embedder.embed_batch(batch_embedding_texts)
             batches.append((start, end, embeddings))
 
+        scope = {
+            "$and": [
+                {"githubUserId": request.userId},
+                {"repositoryId": str(request.repositoryId)},
+                {"branch": request.branch},
+                {"commitSha": request.commitSha},
+            ]
+        }
         existing = self.vector_store.existing_ids(ids)
-        written: list[str] = []
+        previous_chunks = self.vector_store.get_where(scope)
+        obsolete = [chunk["id"] for chunk in previous_chunks if chunk["id"] not in ids]
+        written: set[str] = set()
+        current_batch: list[str] = []
         try:
             for start, end, embeddings in batches:
+                current_batch = ids[start:end]
                 self.vector_store.upsert(
                     ids=ids[start:end],
                     embeddings=embeddings,
                     documents=documents[start:end],
                     metadatas=metadatas[start:end],
                 )
-                written.extend(item_id for item_id in ids[start:end] if item_id not in existing)
+                written.update(item_id for item_id in current_batch if item_id not in existing)
+            self.vector_store.delete(obsolete)
         except Exception:
+            try:
+                partially_written = self.vector_store.existing_ids(current_batch)
+                written.update(partially_written.difference(existing))
+            except Exception:
+                logger.exception("Could not determine whether the failed indexing batch wrote vectors.")
             if written:
                 try:
-                    self.vector_store.delete(written)
+                    self.vector_store.delete(list(written))
                 except Exception:
-                    pass
+                    logger.exception("Could not roll back vectors written by the failed indexing request.")
             raise
 
         return IndexResponse(

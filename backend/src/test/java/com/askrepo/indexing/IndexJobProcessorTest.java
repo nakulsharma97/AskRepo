@@ -38,7 +38,7 @@ class IndexJobProcessorTest {
 
         processor.process("job-1", "github-user-1", repository, "main", "commit-sha", "token");
 
-        verify(store).fail("job-1", "REPOSITORY_TREE_TOO_LARGE", 0, 0);
+        verify(store).fail("job-1", "REPOSITORY_TREE_TOO_LARGE", 0, 0, 0, 0);
         verify(aiServiceClient, never()).indexFiles(anyString(), anyLong(), anyString(), anyString(), anyList());
         verify(store, never()).complete(anyString(), anyInt(), anyInt(), anyInt(), anyInt(), anyLong());
     }
@@ -61,7 +61,7 @@ class IndexJobProcessorTest {
         order.verify(aiServiceClient).indexFiles(eq("github-user-1"), eq(42L), eq("main"),
                 eq("commit-sha"), anyList());
         order.verify(store).complete(eq("job-1"), eq(1), eq(1), eq(0), eq(1), anyLong());
-        verify(store, never()).fail(anyString(), anyString(), anyInt(), anyInt());
+        verify(store, never()).fail(anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyLong());
     }
 
     @Test
@@ -78,7 +78,7 @@ class IndexJobProcessorTest {
 
         processor.process("job-1", "github-user-1", repository, "main", "commit-sha", "token");
 
-        verify(store).fail("job-1", "EMBEDDING_SERVICE_UNAVAILABLE", 1, 0);
+        verify(store).fail("job-1", "EMBEDDING_SERVICE_UNAVAILABLE", 1, 1, 0, 13);
         verify(store, never()).complete(anyString(), anyInt(), anyInt(), anyInt(), anyInt(), anyLong());
     }
 

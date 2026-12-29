@@ -94,11 +94,11 @@ public class IndexJobProcessor {
                     acceptedFiles, startNanos);
             store.complete(jobId, filesSeen, filesIndexed, filesSkipped, chunksWritten, indexedBytes);
         } catch (IndexingException exception) {
-            store.fail(jobId, exception.code(), filesSeen, filesSkipped);
+            store.fail(jobId, exception.code(), filesSeen, filesIndexed, filesSkipped, indexedBytes);
         } catch (GitHubApiException exception) {
-            store.fail(jobId, exception.code(), filesSeen, filesSkipped);
+            store.fail(jobId, exception.code(), filesSeen, filesIndexed, filesSkipped, indexedBytes);
         } catch (RuntimeException exception) {
-            store.fail(jobId, "INDEXING_FAILED", filesSeen, filesSkipped);
+            store.fail(jobId, "INDEXING_FAILED", filesSeen, filesIndexed, filesSkipped, indexedBytes);
         }
     }
 

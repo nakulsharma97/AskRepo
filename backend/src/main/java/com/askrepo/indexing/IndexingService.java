@@ -54,7 +54,7 @@ public class IndexingService {
             try {
                 executor.execute(() -> processor.process(job.getId(), githubUserId, repository, branch, commitSha, token));
             } catch (TaskRejectedException exception) {
-                jobs.fail(job.getId(), "INDEX_QUEUE_FULL", 0, 0);
+                jobs.fail(job.getId(), "INDEX_QUEUE_FULL", 0, 0, 0, 0);
             }
             return jobs.findOwned(job.getId(), githubUserId);
         }

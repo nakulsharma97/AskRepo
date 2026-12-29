@@ -67,4 +67,19 @@ class IndexJobStoreTest {
         org.assertj.core.api.Assertions.assertThat(store.findRepositoryStatus(42, "123"))
                 .isEqualTo(new RepositoryIndexStatusResponse(null, null));
     }
+
+    @Test
+    void failedJobRetainsAllProcessorProgressForDisplay() {
+        IndexJobEntity job = new IndexJobEntity("job-1", "123", 42, "owner/repo", "main", "sha");
+        when(jobs.findById("job-1")).thenReturn(Optional.of(job));
+
+        store.fail("job-1", "INDEXING_FAILED", 9, 5, 2, 1_234);
+
+        IndexJobResponse response = IndexJobResponse.from(job);
+        org.assertj.core.api.Assertions.assertThat(response.status()).isEqualTo(IndexJobStatus.FAILED);
+        org.assertj.core.api.Assertions.assertThat(response.filesSeen()).isEqualTo(9);
+        org.assertj.core.api.Assertions.assertThat(response.filesIndexed()).isEqualTo(5);
+        org.assertj.core.api.Assertions.assertThat(response.filesSkipped()).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(response.indexedBytes()).isEqualTo(1_234);
+    }
 }

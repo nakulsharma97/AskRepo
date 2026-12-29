@@ -64,9 +64,10 @@ public class IndexJobStore {
     }
 
     @Transactional
-    public void fail(String id, String errorCode, int filesSeen, int filesSkipped) {
+    public void fail(String id, String errorCode, int filesSeen, int filesIndexed, int filesSkipped,
+                     long indexedBytes) {
         jobs.findById(id).ifPresent(job -> {
-            job.progress(filesSeen, 0, filesSkipped, 0);
+            job.progress(filesSeen, filesIndexed, filesSkipped, indexedBytes);
             job.fail(errorCode);
         });
     }

@@ -47,6 +47,18 @@ class FakeStore:
     def existing_ids(self, ids):
         return {item_id for item_id in ids if item_id in self.records}
 
+    def get_where(self, where, limit=None):
+        records = [
+            {"id": item_id, **record}
+            for item_id, record in self.records.items()
+            if all(
+                str(record["metadata"].get(key)) == str(value)
+                for clause in where["$and"]
+                for key, value in clause.items()
+            )
+        ]
+        return records if limit is None else records[:limit]
+
     def delete(self, ids):
         for item_id in ids:
             self.deleted.append(item_id)
@@ -136,6 +148,27 @@ def test_rerun_does_not_create_duplicates():
     assert len(store.records) == first.json()["chunkCount"]
 
 
+def test_reindex_same_commit_removes_obsolete_ranges_and_files():
+    client, _, store = make_client()
+    headers = {"Authorization": "Bearer secret"}
+    first_body = payload()
+    first_body["files"].append({
+        "filePath": "src/Removed.java",
+        "blobSha": "c" * 40,
+        "content": "class Removed {}\n",
+    })
+
+    first = client.post("/index", json=first_body, headers=headers)
+    second_body = payload()
+    second_body["files"][0]["content"] = "class Auth {}\n"
+    second = client.post("/index", json=second_body, headers=headers)
+
+    assert first.status_code == second.status_code == 200
+    expected_ids = {chunk["id"] for chunk in second.json()["chunks"]}
+    assert set(store.records) == expected_ids
+    assert {record["metadata"]["filePath"] for record in store.records.values()} == {"src/Auth.java"}
+
+
 class FailingEmbedder(FakeEmbedder):
     def __init__(self, fail_on):
         super().__init__()
@@ -157,6 +190,20 @@ class FailingUpsertStore(FakeStore):
             self.upsert_calls += 1
             raise ApiError(503, "EMBEDDING_SERVICE_UNAVAILABLE", "Vector store is unavailable.")
         super().upsert(ids, embeddings, documents, metadatas)
+
+
+class PartialFailingUpsertStore(FakeStore):
+    def __init__(self, fail_on):
+        super().__init__()
+        self.fail_on = fail_on
+
+    def upsert(self, ids, embeddings, documents, metadatas):
+        self.upsert_calls += 1
+        if self.upsert_calls == self.fail_on:
+            super().upsert(ids[:1], embeddings[:1], documents[:1], metadatas[:1])
+            raise ApiError(503, "EMBEDDING_SERVICE_UNAVAILABLE", "Vector store is unavailable.")
+        for item_id, embedding, document, metadata in zip(ids, embeddings, documents, metadatas):
+            self.records[item_id] = {"embedding": embedding, "document": document, "metadata": metadata}
 
 
 def test_embedding_failure_stores_no_partial_chunks():
@@ -198,6 +245,45 @@ def test_upsert_failure_keeps_previously_stored_chunks():
     assert response.status_code == 503
     assert store.records == previous
     assert store.deleted == []
+
+
+def test_partial_batch_failure_removes_new_vectors_but_preserves_existing_ids():
+    seed_store = FakeStore()
+    seed_client = TestClient(create_app(settings(), embedder=FakeEmbedder(), vector_store=seed_store))
+    headers = {"Authorization": "Bearer secret"}
+    first_body = payload()
+    first_body["files"].insert(0, {
+        "filePath": "src/Keep.java",
+        "blobSha": "c" * 40,
+        "content": "class Keep {}\n",
+    })
+    assert seed_client.post("/index", json=first_body, headers=headers).status_code == 200
+    previous = dict(seed_store.records)
+    keep_id = next(
+        item_id for item_id, record in previous.items()
+        if record["metadata"]["filePath"] == "src/Keep.java"
+    )
+
+    store = PartialFailingUpsertStore(fail_on=2)
+    store.records = dict(previous)
+    client = TestClient(create_app(settings(), embedder=FakeEmbedder(), vector_store=store))
+    changed_body = {
+        **first_body,
+        "files": [
+            first_body["files"][0],
+            {
+                **first_body["files"][1],
+                "content": first_body["files"][1]["content"].replace("authenticate", "authorize"),
+            },
+        ],
+    }
+
+    response = client.post("/index", json=changed_body, headers=headers)
+
+    assert response.status_code == 503
+    assert store.records == previous
+    assert store.deleted
+    assert keep_id not in store.deleted
 
 
 def test_index_rejects_model_mismatch():

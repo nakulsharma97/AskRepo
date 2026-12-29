@@ -32,5 +32,10 @@ export function indexSuccessNote(job) {
   if (job?.status === 'SUCCEEDED' && job.filesIndexed === 0) {
     return 'No indexable files were found. The repository may contain only files that were skipped as binary, generated, too large, or likely to contain secrets.'
   }
+
   return ''
+}
+
+export function indexProgressLabel(job) {
+  return `${job.filesIndexed}/${job.filesSeen} files · ${job.chunksWritten} chunks · ${job.filesSkipped} skipped · ${job.indexedBytes ?? 0} bytes indexed`
 }

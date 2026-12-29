@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
 import { askRepository, getBranches, getIndexJob, getRepositoryIndexStatus, searchRepository, startIndexJob } from '../services/api.js'
 import RepositoryAnswerPanel from './RepositoryAnswerPanel.js'
-import { indexFailureMessage, indexSuccessNote } from '../services/indexingMessages.js'
+import { loadNextBranchPage } from '../services/branchPagination.js'
+import { indexFailureMessage, indexProgressLabel, indexSuccessNote } from '../services/indexingMessages.js'
 
 function RepositoryCard({ repository, csrf }) {
   const [showIndexer, setShowIndexer] = useState(false)
   const [branches, setBranches] = useState([])
-  const [branchPage, setBranchPage] = useState(0)
+  const branchPageRef = useRef(0)
+  const branchPageLoading = useRef(false)
   const [hasMoreBranches, setHasMoreBranches] = useState(false)
   const [branch, setBranch] = useState(repository.defaultBranch || '')
   const [branchLoading, setBranchLoading] = useState(false)
@@ -50,7 +52,7 @@ function RepositoryCard({ repository, csrf }) {
     try {
       const result = await getBranches(repository.githubRepositoryId, 0)
       setBranches(result.items || [])
-      setBranchPage(0)
+      branchPageRef.current = 0
       setHasMoreBranches(result.hasNext)
       const defaultBranch = (result.items || []).find(item => item.defaultBranch)?.name
       setBranch(defaultBranch || result.items?.[0]?.name || '')
@@ -62,19 +64,17 @@ function RepositoryCard({ repository, csrf }) {
   }
 
   async function loadMoreBranches() {
-    setBranchLoading(true)
-    setBranchError('')
-    try {
-      const nextPage = branchPage + 1
-      const result = await getBranches(repository.githubRepositoryId, nextPage)
-      setBranches(current => [...current, ...(result.items || [])])
-      setBranchPage(nextPage)
-      setHasMoreBranches(result.hasNext)
-    } catch (requestError) {
-      setBranchError(requestError.message || 'More branches could not be loaded.')
-    } finally {
-      setBranchLoading(false)
-    }
+    await loadNextBranchPage({
+      repositoryId: repository.githubRepositoryId,
+      page: branchPageRef.current,
+      inFlight: branchPageLoading,
+      getBranches,
+      appendBranches: items => setBranches(current => [...current, ...items]),
+      setPage: page => { branchPageRef.current = page },
+      setHasMore: setHasMoreBranches,
+      setLoading: setBranchLoading,
+      setError: setBranchError,
+    })
   }
 
   async function submitIndexJob(event) {
@@ -233,12 +233,12 @@ function RepositoryCard({ repository, csrf }) {
             {jobLoading ? 'Starting…' : 'Start indexing'}
           </button>
         </div>}
-        {!branchLoading && !branchError && hasMoreBranches && <button className="button button-secondary load-branches-button" type="button" onClick={loadMoreBranches}>Load more branches</button>}
+        {!branchError && hasMoreBranches && <button className="button button-secondary load-branches-button" type="button" disabled={branchLoading} onClick={loadMoreBranches}>{branchLoading ? 'Loading branches…' : 'Load more branches'}</button>}
         {error && <div className="indexer-error" role="alert">{error}</div>}
       </form>}
       {currentJob && <div className={`index-job-status status-${currentJob.status.toLowerCase()}`} role="status">
         <div className="index-job-heading"><strong>{currentJob.status === 'SUCCEEDED' ? 'Index complete' : currentJob.status === 'FAILED' ? 'Index failed' : currentJob.status === 'QUEUED' ? 'Queued for indexing' : 'Indexing repository'}</strong><span>{currentJob.status}</span></div>
-        <div className="index-job-counts">{currentJob.filesIndexed}/{currentJob.filesSeen} files · {currentJob.chunksWritten} chunks · {currentJob.filesSkipped} skipped</div>
+        <div className="index-job-counts">{indexProgressLabel(currentJob)}</div>
         {currentJob.branch && <small>{currentJob.branch}{currentJob.commitSha ? ` · ${currentJob.commitSha}` : ''}</small>}
         {currentJob.status === 'SUCCEEDED' && indexSuccessNote(currentJob) && <div className="indexer-help" role="status">{indexSuccessNote(currentJob)}</div>}
         {pollError && <div className="indexer-error" role="alert">{pollError}</div>}
