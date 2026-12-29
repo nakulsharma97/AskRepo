@@ -1,0 +1,108 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-askrepo}
+      MYSQL_USER: ${DB_USERNAME:-askrepo_app}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "127.0.0.1:${AI_TUNNEL_PORT:-8001}:8001"
+
+  chroma:
+    image: ghcr.io/chroma-core/chroma:1.0.0
+    restart: unless-stopped
+    network_mode: "service:ollama"
+    depends_on:
+      - ollama
+    volumes:
+      - chroma_data:/data
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: ai-service/Dockerfile
+    restart: unless-stopped
+    network_mode: "service:ollama"
+    depends_on:
+      - ollama
+      - chroma
+    environment:
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in .env}
+      OLLAMA_BASE_URL: http://localhost:11434
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-nomic-embed-text}
+      AI_CHAT_PROVIDER: ${AI_CHAT_PROVIDER:-ollama}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CHROMA_HOST: localhost
+      CHROMA_PORT: 8000
+      AI_CHROMA_COLLECTION: ${AI_CHROMA_COLLECTION:-askrepo-code-chunks-ai}
+      INDEX_MAX_FILES: ${INDEX_MAX_FILES:-500}
+      INDEX_MAX_FILE_BYTES: ${INDEX_MAX_FILE_BYTES:-262144}
+      INDEX_MAX_TOTAL_BYTES: ${INDEX_MAX_TOTAL_BYTES:-10485760}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=2).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      DB_URL: jdbc:mysql://mysql:3306/${DB_NAME:-askrepo}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: ${DB_USERNAME:-askrepo_app}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-replace-with-local-oauth-client-id}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-replace-with-local-oauth-client-secret}
+      GITHUB_REDIRECT_URI: http://localhost:${APP_PORT:-8080}/login/oauth2/code/github
+      FRONTEND_URL: http://localhost:${APP_PORT:-8080}
+      SESSION_COOKIE_SECURE: "false"
+      AI_SERVICE_URL: http://ollama:8001
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in .env}
+      AI_SERVICE_CONNECT_TIMEOUT_SECONDS: ${AI_SERVICE_CONNECT_TIMEOUT_SECONDS:-3}
+      AI_SERVICE_TIMEOUT_SECONDS: ${AI_SERVICE_TIMEOUT_SECONDS:-120}
+      AI_SERVICE_SEARCH_TIMEOUT_SECONDS: ${AI_SERVICE_SEARCH_TIMEOUT_SECONDS:-30}
+      AI_SERVICE_INDEX_TIMEOUT_SECONDS: ${AI_SERVICE_INDEX_TIMEOUT_SECONDS:-300}
+      INDEX_MAX_FILES: ${INDEX_MAX_FILES:-500}
+      INDEX_MAX_FILE_BYTES: ${INDEX_MAX_FILE_BYTES:-262144}
+      INDEX_MAX_TOTAL_BYTES: ${INDEX_MAX_TOTAL_BYTES:-10485760}
+      INDEX_MAX_TREE_ENTRIES: ${INDEX_MAX_TREE_ENTRIES:-100000}
+      INDEX_MAX_ACCESS_CHECK_PAGES: ${INDEX_MAX_ACCESS_CHECK_PAGES:-20}
+      INDEX_MAX_ACTIVE_JOBS_PER_USER: ${INDEX_MAX_ACTIVE_JOBS_PER_USER:-2}
+      INDEX_MAX_DURATION_SECONDS: ${INDEX_MAX_DURATION_SECONDS:-600}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+
+volumes:
+  mysql_data:
+  chroma_data:
+  ollama_data:

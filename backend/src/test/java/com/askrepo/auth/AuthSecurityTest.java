@@ -90,4 +90,10 @@ class AuthSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"));
     }
+
+    @Test
+    void bundledClientEntryPointDoesNotRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/"))
+                .andExpect(status().isNotFound());
+    }
 }

@@ -252,9 +252,42 @@ Retrieval is always filtered by GitHub user, repository ID, and commit SHA. Spri
 - Ollama
 - Chroma
 - A GitHub OAuth App
-- Docker Desktop for the documented local Chroma setup
+- Docker Desktop with Docker Compose
 
-## Local setup
+## Docker Compose deployment
+
+The root `Dockerfile` builds the React client and packages it into the Spring Boot app, so the browser UI, OAuth flow, and API share one origin. `compose.yaml` runs the full stack with MySQL, FastAPI, Ollama, and Chroma. MySQL, Chroma, and Ollama data use named Docker volumes. Ollama and Chroma are not published to the host; the AI service is bound to host loopback only.
+
+1. Copy `.env.example` to `.env`.
+2. Replace `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, and `AI_SERVICE_API_KEY` with unique local secrets. Set the GitHub OAuth client ID and secret. Set `AI_CHAT_MODEL` to an installed chat model tag.
+3. Configure the GitHub OAuth App callback as `http://localhost:8080/login/oauth2/code/github`.
+4. Start the stack and pull models:
+
+```powershell
+docker compose up --build -d
+docker compose exec ollama ollama pull nomic-embed-text
+docker compose exec ollama ollama pull <chat-model-tag>
+docker compose restart ai-service
+```
+
+Open `http://localhost:8080`. Check API health at `http://localhost:8080/api/health` and AI health at `http://localhost:8001/health`.
+
+Use `docker compose logs -f backend ai-service` to inspect service logs. `docker compose down` stops containers but preserves data. **`docker compose down -v` deletes the MySQL, Chroma, and Ollama volumes.**
+
+### Railway free demo with local AI
+
+The root Dockerfile is also the Railway backend image: it bundles the client into Spring Boot and listens on Railway's injected `PORT`. Deploy that service and a Railway MySQL service; configure Spring's database, GitHub OAuth, and secure-cookie variables in Railway. Set the GitHub callback and `FRONTEND_URL` to the Railway public app URL.
+
+Railway's free service resources are not sufficient for this app's local Ollama workload. Run the AI containers on your own PC instead:
+
+```powershell
+docker compose up --build -d ollama chroma ai-service
+cloudflared tunnel --url http://127.0.0.1:8001
+```
+
+Set Railway's `AI_SERVICE_URL` to the temporary HTTPS URL printed by `cloudflared`, and set the same strong `AI_SERVICE_API_KEY` in Railway and your local `.env`. The tunnel URL changes when restarted, and your PC must remain on for AI features. The Railway free plan may sleep or stop services when its monthly resource allowance is exhausted; this is a demo setup, not production hosting.
+
+## Local setup (without Docker)
 
 Run MySQL, Ollama, Chroma, FastAPI, Spring Boot, and Vite in that order.
 

@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.archify
+.venv
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/*.pyc
+**/node_modules
+**/dist
+**/target
+**/coverage
+**/*.log
