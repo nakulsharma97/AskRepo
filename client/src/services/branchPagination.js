@@ -21,7 +21,7 @@ export async function loadNextBranchPage({
     setHasMore(result.hasNext)
     return true
   } catch (requestError) {
-    setError(requestError.message || 'More branches could not be loaded.')
+    setError(requestError instanceof Error ? requestError.message : 'More branches could not be loaded.')
     return false
   } finally {
     inFlight.current = false

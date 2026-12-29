@@ -57,7 +57,7 @@ function RepositoryCard({ repository, csrf }) {
       const defaultBranch = (result.items || []).find(item => item.defaultBranch)?.name
       setBranch(defaultBranch || result.items?.[0]?.name || '')
     } catch (requestError) {
-      setBranchError(requestError.message || 'Branches could not be loaded.')
+      setBranchError(requestError instanceof Error ? requestError.message : 'Branches could not be loaded.')
     } finally {
       setBranchLoading(false)
     }
