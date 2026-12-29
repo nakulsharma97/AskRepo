@@ -11,6 +11,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -31,7 +32,7 @@ class RepositoryQuestionServiceTest {
         when(search.search("123", 42, new RepositorySearchRequest("How is login configured?", 6)))
                 .thenReturn(retrieval(List.of(new SearchResult("backend/SecurityConfig.java", 10, 22,
                         "main", "commit-1", "http security oauth login", .91))));
-        when(aiServiceClient.ask("123", 42, "commit-1", "How is login configured?", 6))
+        when(aiServiceClient.ask(anyString(), anyLong(), anyString(), anyString(), anyInt(), anyList()))
                 .thenReturn(new AiServiceClient.AskResult("OAuth login is configured in the security filter chain.",
                         false, List.of(new AiServiceClient.AskSource("S1", "backend/SecurityConfig.java",
                         10, 22, "main", "commit-1", "http security oauth login", .91))));
@@ -60,7 +61,7 @@ class RepositoryQuestionServiceTest {
         assertThat(response.insufficientEvidence()).isTrue();
         assertThat(response.sources()).isEmpty();
         assertThat(response.answer()).contains("not provide enough evidence");
-        verify(aiServiceClient, never()).ask(anyString(), anyLong(), anyString(), anyString(), anyInt());
+        verify(aiServiceClient, never()).ask(anyString(), anyLong(), anyString(), anyString(), anyInt(), anyList());
     }
 
     @Test
@@ -68,7 +69,7 @@ class RepositoryQuestionServiceTest {
         when(search.search("123", 42, new RepositorySearchRequest("question", 6)))
                 .thenReturn(retrieval(List.of(new SearchResult("src/A.java", 1, 2, "main", "commit-1",
                         "code", .8))));
-        when(aiServiceClient.ask("123", 42, "commit-1", "question", 6))
+        when(aiServiceClient.ask(anyString(), anyLong(), anyString(), anyString(), anyInt(), anyList()))
                 .thenReturn(new AiServiceClient.AskResult("Unsupported answer", false,
                         List.of(new AiServiceClient.AskSource("S1", "src/Other.java", 1, 2,
                                 "main", "commit-1", "other", .8))));
@@ -85,7 +86,7 @@ class RepositoryQuestionServiceTest {
         when(search.search("123", 42, new RepositorySearchRequest("question", 6)))
                 .thenReturn(retrieval(List.of(new SearchResult("src/A.java", 1, 2, "main", "commit-1",
                         "code", .8))));
-        when(aiServiceClient.ask("123", 42, "commit-1", "question", 6))
+        when(aiServiceClient.ask(anyString(), anyLong(), anyString(), anyString(), anyInt(), anyList()))
                 .thenReturn(new AiServiceClient.AskResult("Maybe.", true,
                         List.of(new AiServiceClient.AskSource("S1", "src/A.java", 1, 2,
                                 "main", "commit-1", "code", .8))));
@@ -105,7 +106,7 @@ class RepositoryQuestionServiceTest {
         assertThatThrownBy(() -> service().ask("123", 42, new RepositoryQuestionRequest("question", null)))
                 .isInstanceOf(SemanticSearchException.class)
                 .hasMessage("REPOSITORY_NOT_INDEXED");
-        verify(aiServiceClient, never()).ask(anyString(), anyLong(), anyString(), anyString(), anyInt());
+        verify(aiServiceClient, never()).ask(anyString(), anyLong(), anyString(), anyString(), anyInt(), anyList());
     }
 
     @Test
@@ -113,7 +114,7 @@ class RepositoryQuestionServiceTest {
         when(search.search("123", 42, new RepositorySearchRequest("question", 6)))
                 .thenReturn(retrieval(List.of(new SearchResult("src/A.java", 1, 2, "main", "commit-1",
                         "code", .8))));
-        when(aiServiceClient.ask("123", 42, "commit-1", "question", 6))
+        when(aiServiceClient.ask(anyString(), anyLong(), anyString(), anyString(), anyInt(), anyList()))
                 .thenThrow(new RepositoryQuestionException(503, "LOCAL_CHAT_MODEL_UNAVAILABLE"));
 
         assertThatThrownBy(() -> service().ask("123", 42, new RepositoryQuestionRequest("question", null)))

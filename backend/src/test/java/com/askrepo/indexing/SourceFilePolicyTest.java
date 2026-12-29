@@ -58,4 +58,29 @@ class SourceFilePolicyTest {
                     .as(content).isTrue();
         }
     }
+
+    @Test
+    void acceptsCredentialOptionsAndSecretPropertyReferences() {
+        String content = String.join("\n",
+                "credentials: 'same-origin',",
+                "token: response.accessToken,",
+                "password: form.password");
+
+        assertThat(policy.evaluateContent(content.getBytes(StandardCharsets.UTF_8)).eligible()).isTrue();
+    }
+
+    @Test
+    void continuesToRejectSecretAssignmentsAndKnownCredentialFormats() {
+        for (String content : new String[]{
+                "db.password=Zx9qLm2pQr7t",
+                "password: \"Zx9qLm2pQr7t\"",
+                "token: abcdefgh.ijklmnop",
+                "token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature",
+                "ghp_abcdefghijklmnopqrstuvwxyz123456",
+                "AKIA1234567890ABCDEF",
+                "-----BEGIN PRIVATE KEY-----"}) {
+            assertThat(policy.evaluateContent(content.getBytes(StandardCharsets.UTF_8)).reason())
+                    .as(content).isEqualTo("LIKELY_SECRET");
+        }
+    }
 }

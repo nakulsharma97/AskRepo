@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.errors import ApiError
 from app.main import create_app
 
 
@@ -35,12 +36,21 @@ class FakeStore:
     def __init__(self):
         self.records = {}
         self.upsert_calls = 0
+        self.deleted = []
 
     def upsert(self, ids, embeddings, documents, metadatas):
         self.upsert_calls += 1
         assert len(ids) == len(embeddings) == len(documents) == len(metadatas)
         for item_id, embedding, document, metadata in zip(ids, embeddings, documents, metadatas):
             self.records[item_id] = {"embedding": embedding, "document": document, "metadata": metadata}
+
+    def existing_ids(self, ids):
+        return {item_id for item_id in ids if item_id in self.records}
+
+    def delete(self, ids):
+        for item_id in ids:
+            self.deleted.append(item_id)
+            self.records.pop(item_id, None)
 
 
 def payload():
@@ -124,6 +134,70 @@ def test_rerun_does_not_create_duplicates():
     assert second.status_code == 200
     assert first.json()["chunks"] == second.json()["chunks"]
     assert len(store.records) == first.json()["chunkCount"]
+
+
+class FailingEmbedder(FakeEmbedder):
+    def __init__(self, fail_on):
+        super().__init__()
+        self.fail_on = fail_on
+
+    def embed_batch(self, texts):
+        if len(self.calls) + 1 == self.fail_on:
+            raise ApiError(503, "EMBEDDING_SERVICE_UNAVAILABLE", "Embedding provider is unavailable.")
+        return super().embed_batch(texts)
+
+
+class FailingUpsertStore(FakeStore):
+    def __init__(self, fail_on):
+        super().__init__()
+        self.fail_on = fail_on
+
+    def upsert(self, ids, embeddings, documents, metadatas):
+        if self.upsert_calls + 1 == self.fail_on:
+            self.upsert_calls += 1
+            raise ApiError(503, "EMBEDDING_SERVICE_UNAVAILABLE", "Vector store is unavailable.")
+        super().upsert(ids, embeddings, documents, metadatas)
+
+
+def test_embedding_failure_stores_no_partial_chunks():
+    store = FakeStore()
+    app = create_app(settings(), embedder=FailingEmbedder(fail_on=2), vector_store=store)
+    client = TestClient(app)
+
+    response = client.post("/index", json=payload(), headers={"Authorization": "Bearer secret"})
+
+    assert response.status_code == 503
+    assert store.upsert_calls == 0
+    assert store.records == {}
+
+
+def test_upsert_failure_rolls_back_new_chunks():
+    store = FailingUpsertStore(fail_on=2)
+    app = create_app(settings(), embedder=FakeEmbedder(), vector_store=store)
+    client = TestClient(app)
+
+    response = client.post("/index", json=payload(), headers={"Authorization": "Bearer secret"})
+
+    assert response.status_code == 503
+    assert store.records == {}
+    assert store.deleted
+
+
+def test_upsert_failure_keeps_previously_stored_chunks():
+    store = FailingUpsertStore(fail_on=3)
+    app = create_app(settings(), embedder=FakeEmbedder(), vector_store=store)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer secret"}
+
+    assert client.post("/index", json=payload(), headers=headers).status_code == 200
+    previous = dict(store.records)
+    store.upsert_calls = 1  # fail on the second batch of the retry
+
+    response = client.post("/index", json=payload(), headers=headers)
+
+    assert response.status_code == 503
+    assert store.records == previous
+    assert store.deleted == []
 
 
 def test_index_rejects_model_mismatch():

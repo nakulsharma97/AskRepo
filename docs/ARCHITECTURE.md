@@ -1,5 +1,7 @@
 # Architecture
 
+For the interactive, source-backed system map, open [AskRepo System Architecture](../.archify/architecture-askrepo-20261229-154453/askrepo.html).
+
 **Status:** Repository Q&A runs on a Python FastAPI + LangChain service (`ai-service/`) with Chroma. Spring Boot keeps authentication, GitHub access, MySQL index-job storage, ownership checks, and the public API. Ollama is the default provider; Gemini is opt-in. Summaries and interview generation remain planned.
 
 The implementation has a React/Vite client, a Spring Boot modular monolith, and a Python AI service. The browser talks only to Spring Boot. Spring Security keeps the GitHub authorized client in the server's HTTP session, identified by an opaque HttpOnly cookie. MySQL persists index jobs and snapshots. Chroma stores chunks, vectors, and retrieval metadata. User profiles, GitHub tokens, and source chunks are not persisted in MySQL.

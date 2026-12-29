@@ -30,10 +30,14 @@ public class RepositoryQuestionService {
             return response(retrieval, INSUFFICIENT_ANSWER, true, List.of());
         }
 
+        List<AiServiceClient.AskContext> aiContext = context.stream()
+                .map(source -> new AiServiceClient.AskContext(source.filePath(), source.lineStart(),
+                        source.lineEnd(), source.branch(), source.commitSha(), source.snippet(), source.score()))
+                .toList();
         AiServiceClient.AskResult answer;
         try {
             answer = aiServiceClient.ask(githubUserId, repositoryId, retrieval.commitSha(),
-                    request.question().trim(), request.resolvedLimit());
+                    request.question().trim(), request.resolvedLimit(), aiContext);
         } catch (RepositoryQuestionException exception) {
             throw exception;
         } catch (RuntimeException exception) {

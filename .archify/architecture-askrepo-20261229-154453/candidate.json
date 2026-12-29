@@ -1,0 +1,229 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "AskRepo System Architecture",
+    "subtitle": "GitHub repository indexing, scoped semantic retrieval, and grounded Q&A",
+    "output": ".archify/architecture-askrepo-20261229-154453/askrepo.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/nakulsharma97/AskRepo.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "7df46823a4adcd5c5616347aae98dc526d916916"
+    }
+  },
+  "components": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "Developer",
+      "sublabel": "Browser",
+      "pos": [40, 300],
+      "size": [120, 64],
+      "sources": [
+        { "path": "client/src/services/api.js", "line": 25, "end_line": 34, "label": "same-origin API calls" }
+      ]
+    },
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "React + Vite",
+      "sublabel": "SPA + development proxy",
+      "pos": [280, 300],
+      "size": [140, 64],
+      "sources": [
+        { "path": "client/package.json", "line": 1, "end_line": 14, "label": "client stack" },
+        { "path": "client/src/services/api.js", "line": 25, "end_line": 34, "label": "API session calls" }
+      ]
+    },
+    {
+      "id": "spring",
+      "type": "backend",
+      "label": "Spring Boot API",
+      "sublabel": "Auth, jobs, ownership, public API",
+      "pos": [580, 300],
+      "size": [150, 64],
+      "sources": [
+        { "path": "backend/src/main/java/com/askrepo/AskRepoApplication.java", "line": 1, "end_line": 14, "label": "application entry" },
+        { "path": "backend/src/main/java/com/askrepo/config/SecurityConfig.java", "line": 23, "end_line": 55, "label": "OAuth and security" }
+      ]
+    },
+    {
+      "id": "github",
+      "type": "external",
+      "label": "GitHub",
+      "sublabel": "OAuth + REST API",
+      "pos": [580, 150],
+      "size": [150, 64],
+      "sources": [
+        { "path": "backend/src/main/resources/application.yml", "line": 10, "end_line": 31, "label": "OAuth and GitHub provider" }
+      ]
+    },
+    {
+      "id": "mysql",
+      "type": "database",
+      "label": "MySQL",
+      "sublabel": "Index jobs + snapshots",
+      "pos": [580, 450],
+      "size": [150, 64],
+      "sources": [
+        { "path": "backend/src/main/resources/application.yml", "line": 4, "end_line": 9, "label": "JPA data source" },
+        { "path": "backend/src/main/resources/db/migration/V1__create_indexing_tables.sql", "line": 1, "end_line": 18, "label": "index_jobs schema" }
+      ]
+    },
+    {
+      "id": "ai",
+      "type": "backend",
+      "label": "FastAPI AI Service",
+      "sublabel": "Chunking, retrieval, answer generation",
+      "pos": [900, 300],
+      "size": [160, 64],
+      "sources": [
+        { "path": "ai-service/app/main.py", "line": 22, "end_line": 66, "label": "service routes" },
+        { "path": "ai-service/requirements.txt", "line": 1, "end_line": 9, "label": "runtime dependencies" }
+      ]
+    },
+    {
+      "id": "ollama",
+      "type": "cloud",
+      "label": "Ollama",
+      "sublabel": "Embeddings + default chat",
+      "pos": [900, 150],
+      "size": [160, 64],
+      "sources": [
+        { "path": "backend/src/main/resources/application.yml", "line": 35, "end_line": 66, "label": "AI service configuration" }
+      ]
+    },
+    {
+      "id": "chroma",
+      "type": "database",
+      "label": "Chroma",
+      "sublabel": "Scoped chunks and vectors",
+      "pos": [900, 450],
+      "size": [160, 64],
+      "sources": [
+        { "path": "ai-service/app/main.py", "line": 37, "end_line": 43, "label": "Chroma vector store" }
+      ]
+    },
+    {
+      "id": "gemini",
+      "type": "external",
+      "label": "Gemini",
+      "sublabel": "Optional remote chat provider",
+      "pos": [1130, 150],
+      "size": [150, 64],
+      "tag": "Opt-in",
+      "sources": [
+        { "path": "ai-service/app/main.py", "line": 44, "end_line": 66, "label": "answer route" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Local application runtime",
+      "wraps": ["client", "spring", "mysql", "ai", "ollama", "chroma"]
+    },
+    {
+      "kind": "security-group",
+      "label": "Internal AI boundary: shared bearer token",
+      "wraps": ["ai"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "browser-client",
+      "from": "browser",
+      "to": "client",
+      "label": "HTTPS / localhost",
+      "variant": "emphasis"
+    },
+    {
+      "id": "client-spring",
+      "from": "client",
+      "to": "spring",
+      "label": "same-origin session + CSRF",
+      "variant": "security"
+    },
+    {
+      "id": "spring-github",
+      "from": "spring",
+      "to": "github",
+      "label": "OAuth and repository API",
+      "variant": "security",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "spring-mysql",
+      "from": "spring",
+      "to": "mysql",
+      "label": "read/write jobs",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "spring-ai",
+      "from": "spring",
+      "to": "ai",
+      "label": "HTTP /index /search /ask",
+      "variant": "security"
+    },
+    {
+      "id": "ai-ollama",
+      "from": "ai",
+      "to": "ollama",
+      "label": "embed and chat",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "ai-chroma",
+      "from": "ai",
+      "to": "chroma",
+      "label": "upsert and scoped query",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "ai-gemini",
+      "from": "ai",
+      "to": "gemini",
+      "label": "optional chat",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "User journey",
+      "items": [
+        "Sign in with GitHub",
+        "Select public repository and branch",
+        "Index immutable commit snapshot",
+        "Search or ask grounded questions"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Data ownership",
+      "items": [
+        "MySQL owns index jobs and snapshot state",
+        "Chroma owns chunk text, vectors, and metadata",
+        "Spring owns user authorization and public responses"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Security boundaries",
+      "items": [
+        "GitHub token remains server-side",
+        "Browser uses an HttpOnly session cookie",
+        "AI routes require a shared bearer token"
+      ]
+    }
+  ]
+}

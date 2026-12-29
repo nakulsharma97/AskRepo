@@ -7,7 +7,8 @@ test('provides actionable messages for common asynchronous indexing failures', (
   assert.match(indexFailureMessage('INDEXING_TIMEOUT'), /smaller repository/)
   assert.match(indexFailureMessage('GITHUB_RATE_LIMITED'), /Wait a little/)
   assert.match(indexFailureMessage('EMBEDDING_SERVICE_UNAVAILABLE'), /Ollama and Chroma/)
-  assert.match(indexFailureMessage('unknown-error'), /Check your GitHub connection/)
+  assert.match(indexFailureMessage('INDEXING_FAILED'), /AI service rejected/)
+  assert.match(indexFailureMessage('unknown-error'), /check the backend logs/)
 })
 
 test('explains an index that finishes with zero indexable files', () => {

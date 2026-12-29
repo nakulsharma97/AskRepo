@@ -33,10 +33,12 @@ public class SourceFilePolicy {
             + "|secret|token)(?:[_-](?:value|val|text|string|str))?";
     private static final Pattern SECRET_NAME_PATTERN = Pattern.compile("(?i)" + SECRET_NAME);
     private static final Pattern QUOTED_SECRET = Pattern.compile(
-            "(?i)(?<![A-Za-z0-9_])[\"']?" + SECRET_NAME
-            + "[\"']?\\s*[:=]\\s*(['\"`])([^'\"`\\r\\n]{8,})\\1");
+            "(?i)(?<![A-Za-z0-9_])[\"']?(" + SECRET_NAME + ")"
+            + "[\"']?\\s*[:=]\\s*(['\"`])([^'\"`\\r\\n]{8,})\\2");
     private static final Pattern UNQUOTED_ASSIGNMENT = Pattern.compile(
             "(?m)^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\\s*([:=])\\s*([^\\s'\"#(){}\\[\\];]{8,})\\s*(?:#.*)?$");
+    private static final Pattern CODE_PROPERTY_REFERENCE = Pattern.compile(
+            "[A-Za-z_$][A-Za-z0-9_$]*\\.(?:accessToken|password),?");
 
     public PathDecision evaluatePath(String path) {
         if (path == null || path.isBlank() || path.startsWith("/")
@@ -91,7 +93,8 @@ public class SourceFilePolicy {
     private boolean containsAssignedSecret(String content) {
         var quoted = QUOTED_SECRET.matcher(content);
         while (quoted.find()) {
-            if (!isPlaceholder(quoted.group(2))) {
+            if (!isSafeCredentialMode(quoted.group(1), quoted.group(3))
+                    && !isPlaceholder(quoted.group(3))) {
                 return true;
             }
         }
@@ -103,6 +106,9 @@ public class SourceFilePolicy {
             if (!SECRET_NAME_PATTERN.matcher(key).matches()) {
                 continue;
             }
+            if (delimiter.equals(":") && CODE_PROPERTY_REFERENCE.matcher(value).matches()) {
+                continue;
+            }
             if (delimiter.equals("=") && !(isEnvStyleKey(key) || key.contains("."))) {
                 continue;
             }
@@ -111,6 +117,11 @@ public class SourceFilePolicy {
             }
         }
         return false;
+    }
+
+    private boolean isSafeCredentialMode(String key, String value) {
+        return key.equalsIgnoreCase("credentials")
+                && Set.of("omit", "same-origin", "include").contains(value.toLowerCase(Locale.ROOT));
     }
 
     private boolean isEnvStyleKey(String key) {

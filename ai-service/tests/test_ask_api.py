@@ -59,12 +59,12 @@ class ScopedStore:
             for r in matched[:limit]
         ]
 
-    def get_where(self, where):
+    def get_where(self, where, limit=None):
         return [
             {"id": r["id"], "document": r["document"], "metadata": r["metadata"]}
             for r in self.records
             if self._matches(r, where)
-        ]
+        ][:limit]
 
     @staticmethod
     def _matches(record, where):
@@ -200,6 +200,40 @@ def test_ask_caps_context_at_12000_characters():
     _, context = generator.calls[0]
     assert [source.source_id for source in context] == ["S1", "S2"]
     assert sum(len(source.snippet) for source in context) <= MAX_CONTEXT_CHARS
+
+
+def test_ask_uses_supplied_context_without_running_retrieval():
+    class ExplodingEmbedder:
+        def embed_batch(self, texts):
+            raise AssertionError("retrieval must not run when Spring supplies context")
+
+    commit = "a" * 40
+    generator = FakeGenerator(GeneratedAnswer(
+        answer="Login uses OAuth.", sourceIds=["S1"], insufficientEvidence=False,
+    ))
+    app = create_app(
+        settings(),
+        embedder=ExplodingEmbedder(),
+        vector_store=ScopedStore([]),
+        answer_generator=generator,
+    )
+    client = TestClient(app)
+    response = client.post("/ask", json=ask_payload(context=[{
+        "filePath": "src/Auth.java",
+        "lineStart": 1,
+        "lineEnd": 2,
+        "branch": "main",
+        "commitSha": commit,
+        "snippet": "login uses oauth",
+        "score": 0.9,
+    }]), headers={"Authorization": "Bearer secret"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer"] == "Login uses OAuth."
+    assert body["branch"] == "main"
+    assert [source["sourceId"] for source in body["sources"]] == ["S1"]
+    assert len(generator.calls) == 1
 
 
 def test_ask_requires_service_token():

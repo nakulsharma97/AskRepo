@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "869bffbe-894f-431c-a630-ed0d1d102238",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\candidate.json",
+  "output": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\askrepo.html",
+  "specification": {
+    "sha256": "868e136de805a24e6cdbd6abc1ad991fd8c15202f30a2f966fd96d6ab3e49220",
+    "bytes": 6712
+  },
+  "artifact": {
+    "sha256": "48589c2dabd3a83ee4183b57c945367bfc34ab64cd9a4da8507dfa9518335aab",
+    "bytes": 766474
+  }
+}

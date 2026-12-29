@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.askrepo.indexing.IndexingException;
 import com.askrepo.indexing.RepositoryQuestionException;
 import com.askrepo.indexing.SemanticSearchException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -27,6 +28,7 @@ public class AiServiceClient {
     private final RestClient indexClient;
     private final ObjectMapper objectMapper;
 
+    @Autowired
     public AiServiceClient(Environment environment, ObjectMapper objectMapper) {
         String baseUrl = environment.getProperty("askrepo.ai-service.base-url", "http://localhost:8001");
         String apiKey = environment.getProperty("askrepo.ai-service.api-key", "").trim();
@@ -81,6 +83,9 @@ public class AiServiceClient {
 
     public record AskSource(String sourceId, String filePath, int lineStart, int lineEnd, String branch,
                             String commitSha, String snippet, double score) { }
+
+    public record AskContext(String filePath, int lineStart, int lineEnd, String branch,
+                             String commitSha, String snippet, double score) { }
 
     public record AskResult(String answer, boolean insufficientEvidence, List<AskSource> sources) { }
 
@@ -139,13 +144,17 @@ public class AiServiceClient {
         }
     }
 
-    public AskResult ask(String userId, long repositoryId, String commitSha, String question, int limit) {
+    public AskResult ask(String userId, long repositoryId, String commitSha, String question, int limit,
+                         List<AskContext> context) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("userId", userId);
         body.put("repositoryId", repositoryId);
         body.put("commitSha", commitSha);
         body.put("question", question);
         body.put("limit", limit);
+        if (context != null && !context.isEmpty()) {
+            body.put("context", context);
+        }
         try {
             JsonNode response = client.post().uri("/ask").body(body).retrieve().body(JsonNode.class);
             List<AskSource> sources = new ArrayList<>();
@@ -168,11 +177,19 @@ public class AiServiceClient {
                     List.copyOf(sources));
         } catch (RestClientResponseException exception) {
             String code = upstreamCode(exception, "LOCAL_CHAT_MODEL_UNAVAILABLE");
-            if (!"LOCAL_CHAT_MODEL_NOT_CONFIGURED".equals(code)) code = "LOCAL_CHAT_MODEL_UNAVAILABLE";
+            if (!isSafeAskCode(code)) code = "LOCAL_CHAT_MODEL_UNAVAILABLE";
             throw new RepositoryQuestionException(503, code);
         } catch (RestClientException exception) {
             throw new RepositoryQuestionException(503, "LOCAL_CHAT_MODEL_UNAVAILABLE");
         }
+    }
+
+    private static boolean isSafeAskCode(String code) {
+        return switch (code) {
+            case "LOCAL_CHAT_MODEL_NOT_CONFIGURED", "LOCAL_CHAT_MODEL_UNAVAILABLE",
+                 "EMBEDDING_SERVICE_UNAVAILABLE", "SEMANTIC_SEARCH_UNAVAILABLE" -> true;
+            default -> false;
+        };
     }
 
     private String upstreamCode(RestClientResponseException exception, String fallback) {

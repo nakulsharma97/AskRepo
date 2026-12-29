@@ -97,12 +97,23 @@ class SearchResponse(BaseModel):
     results: list[SearchResult]
 
 
+class AskContextSource(BaseModel):
+    filePath: str
+    lineStart: int
+    lineEnd: int
+    branch: str
+    commitSha: str
+    snippet: str
+    score: float
+
+
 class AskRequest(BaseModel):
     userId: str = Field(min_length=1, max_length=64)
     repositoryId: int = Field(gt=0)
     commitSha: str = Field(min_length=40, max_length=40)
     question: str = Field(min_length=1, max_length=1000)
     limit: int | None = Field(default=None, ge=1, le=8)
+    context: list[AskContextSource] | None = None
 
     @field_validator("commitSha")
     @classmethod

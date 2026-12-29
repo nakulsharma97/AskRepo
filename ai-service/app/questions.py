@@ -21,16 +21,20 @@ class QuestionService:
         self.answer_generator = answer_generator
 
     def ask(self, request: AskRequest) -> AskResponse:
-        limit = request.limit or 6
-        retrieval = self.search_service.search(SearchRequest(
-            userId=request.userId,
-            repositoryId=request.repositoryId,
-            commitSha=request.commitSha,
-            question=request.question,
-            limit=limit,
-        ))
-        context = self._bounded_sources(retrieval.results)
-        branch = retrieval.results[0].branch if retrieval.results else None
+        if request.context is not None:
+            results = request.context
+        else:
+            limit = request.limit or 6
+            retrieval = self.search_service.search(SearchRequest(
+                userId=request.userId,
+                repositoryId=request.repositoryId,
+                commitSha=request.commitSha,
+                question=request.question,
+                limit=limit,
+            ))
+            results = retrieval.results
+        context = self._bounded_sources(results)
+        branch = results[0].branch if results else None
         if not context:
             return self._response(request, branch, INSUFFICIENT_ANSWER, True, [])
 

@@ -1,10 +1,10 @@
 # Interview Notes
 
-**Status:** AskRepo implements GitHub OAuth, public repository and branch browsing, bounded asynchronous indexing, MySQL source chunks, Spring AI Ollama embeddings, Chroma semantic search, and stateless repository Q&A. Q&A additionally requires a locally installed chat-capable Ollama model configured with `ASKREPO_CHAT_MODEL`. Summaries and interview generation remain planned.
+**Status:** AskRepo implements GitHub OAuth, public repository and branch browsing, bounded asynchronous indexing, an internal FastAPI/LangChain AI service with Ollama embeddings, Chroma vector storage, semantic search, and stateless repository Q&A. Q&A additionally requires a chat model configured with `AI_CHAT_MODEL` (or Gemini with `AI_CHAT_PROVIDER=gemini`). Summaries, conversations, and interview generation remain planned.
 
 ## 30-second project explanation
 
-AskRepo is a full-stack repository assistant in progress. The React/Vite client talks to a Java 21/Spring Boot modular monolith. Users sign in through GitHub, browse public repositories and branches, queue indexing, search a completed snapshot, and ask natural-language questions about the code. The GitHub authorized client stays in the backend session. A bounded worker filters files, pins content to a commit, creates overlapping line-aware chunks, and stores completed chunks and job metadata in MySQL. Spring AI uses local Ollama models and Chroma to retrieve relevant chunks and generate answers with server-validated file/line citations.
+AskRepo is a full-stack repository assistant in progress. The React/Vite client talks to a Java 21/Spring Boot modular monolith. Users sign in through GitHub, browse public repositories and branches, queue indexing, search a completed snapshot, and ask natural-language questions about the code. The GitHub authorized client stays in the backend session. A bounded worker filters files, pins content to a commit, and sends accepted files to an internal FastAPI/LangChain AI service. That service creates overlapping line-aware chunks, embeds them with local Ollama, and stores them in Chroma with provenance metadata. Spring keeps job metadata in MySQL and verifies answers and citations.
 
 ## Why a modular monolith?
 
@@ -22,13 +22,13 @@ MySQL is suitable for users, repository connections, job states, conversations, 
 4. The GitHub adapter retrieves the tree and eligible text files.
 5. A policy filter excludes binaries, generated/dependency output, oversized files, and likely secrets.
 6. A chunker keeps overlap and 1-based source line ranges.
-7. Eligible chunks and the `SUCCEEDED` job transition are committed together to MySQL; failures store only a safe code and no partial chunks.
-8. After a process restart, queued/running jobs become `FAILED` with `SERVER_RESTARTED`; the user retries by creating a new job.
-9. The first semantic search lazily embeds pending chunks in bounded batches and marks completed work in MySQL; stable chunk IDs make retries idempotent.
+7. The backend sends accepted files to the AI service, which chunks and embeds them, then upserts Chroma with deterministic chunk IDs.
+8. Spring marks the job `SUCCEEDED` only after every file batch succeeds; failures store a safe code in MySQL.
+9. After a process restart, queued/running jobs become `FAILED` with `SERVER_RESTARTED`; the user retries by creating a new job. Deterministic chunk IDs make retries idempotent.
 
 ## Explain RAG and citations
 
-Semantic retrieval embeds the question and searches the authenticated user's latest completed repository/commit snapshot. Q&A reuses those results and sends a bounded context to the local chat model. Repository text is untrusted input. The model returns application-issued source IDs; the API maps only valid IDs back to retrieved path, line range, branch, and commit metadata. If evidence or valid citations are absent, the service abstains. This constrains fabricated citations, though model answers still need human judgment.
+Semantic retrieval embeds the question with Ollama and searches Chroma plus BM25 keyword candidates inside the authenticated user's latest completed repository/commit snapshot. Q&A reuses those results and sends a bounded context to the chat model through the AI service, so retrieval runs once. Repository text is untrusted input. The model returns application-issued source IDs; the API maps only valid IDs back to retrieved path, line range, branch, and commit metadata. If evidence or valid citations are absent, the service abstains. This constrains fabricated citations, though model answers still need human judgment.
 
 ## Authentication and authorization
 
@@ -39,17 +39,17 @@ This milestone requests `read:user` and `public_repo`, then filters repository r
 ## Failure handling
 
 - GitHub failure/rate limiting: do not report a successful index; record safe job code and retry by starting a new job.
-- Ollama/Chroma outage: return a stable dependency error; successfully embedded batches remain reusable and pending chunks are retried on a later request.
+- Ollama/Chroma outage: return a stable dependency error. Indexing embeds all batches before writing, and rolls back chunks created by a failed upsert call.
 - Invalid input: bean/request validation and stable field errors.
 - Unauthorized job ID: query by both job ID and authenticated GitHub user ID and return `404` for another user's job.
-- Partial indexing: database chunks are written only in the final success transaction; failed work is not exposed as an index.
+- Partial indexing: a failed job is not used by search. Chunks are written after all embeddings succeed, and a failed upsert removes the chunks created by that call.
 - Secret filtering: defense-in-depth file/path and pattern checks, size limits, redacted logs. Scanners can miss secrets, so filtering is risk reduction, not a guarantee.
 
 ## Trade-offs and open choices to be ready to discuss
 
 - OAuth App simplicity versus GitHub App fine-grained, read-only repository permissions.
 - Session cookie versus token-based browser auth; cookie avoids exposing bearer tokens but requires CSRF defenses.
-- Chroma was selected for this milestone through Spring AI's vector-store interface; a persistent service and Ollama model must be running locally.
+- Chroma is used directly by the AI service for this milestone; a persistent service and Ollama model must be running locally.
 - Chunk size/overlap and retrieval top-k affect context quality, latency, and model cost; tune with representative repositories and tests.
 - Snapshot isolation improves reproducibility but consumes storage; define cleanup/retention.
 - Keep model settings externalized. Model changes re-embed the selected snapshot from MySQL; dimension changes need a new Chroma collection before re-embedding.

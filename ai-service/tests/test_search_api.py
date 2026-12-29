@@ -36,6 +36,7 @@ class ScopedStore:
         self.vector_hits = vector_hits
         self.leak_on_query = leak_on_query
         self.last_where = None
+        self.last_limit = None
 
     @staticmethod
     def _matches(record, where):
@@ -58,12 +59,13 @@ class ScopedStore:
             for record in matched[:limit]
         ]
 
-    def get_where(self, where):
+    def get_where(self, where, limit=None):
+        self.last_limit = limit
         return [
             {"id": record["id"], "document": record["document"], "metadata": record["metadata"]}
             for record in self.records
             if self._matches(record, where)
-        ]
+        ][:limit]
 
 
 def record(user_id, repo_id, commit, path, content, distance=0.1, branch="main"):
@@ -129,6 +131,7 @@ def test_search_uses_scope_filter_and_never_returns_other_users_code():
             {"commitSha": a},
         ]
     }
+    assert store.last_limit == 200
 
 
 def test_search_deduplicates_chunks_from_two_branches_sharing_commit():

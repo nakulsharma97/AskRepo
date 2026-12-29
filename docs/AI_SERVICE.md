@@ -8,8 +8,8 @@ The browser calls only Spring Boot. Spring Boot owns GitHub OAuth, sessions, Git
 
 - **Indexing (`/api/index-jobs`):** Spring fetches files from GitHub, applies the path/content filter, and sends accepted files to `POST /index` in batches of up to 50 files or 5 MB. Spring marks the job `SUCCEEDED` only after all batches succeed. The AI service chunks files, embeds them with Ollama, and upserts them into the `askrepo-code-chunks-ai` Chroma collection with deterministic IDs.
 - **Search:** Spring verifies the caller owns the latest successful job, then calls `POST /search` with user ID, repository ID, commit SHA, question, and limit. The AI service runs vector search plus BM25 keyword search over stored chunks with the same scope filter, then ranks with the ported `CodeChunkSearchRanker` rules. Spring verifies returned commit scope before responding.
-- **Ask:** Spring retrieves scoped context, caps it at 12,000 characters, assigns source IDs `S1`, `S2`, ..., and calls `POST /ask`. The AI service runs scoped retrieval, calls the configured LangChain model with structured output, and returns answer, source IDs, and insufficient-evidence state. Spring verifies returned sources against its retrieved context. Empty retrieval, invalid citations, or abstention returns the insufficient-evidence response.
-- **Service auth:** Spring sends `Authorization: Bearer <AI_SERVICE_API_KEY>` on every AI service call. Timeouts and safe error mapping live in `AiServiceClient`. Old Spring AI adapters, `CodeChunker`, `CodeChunkSearchRanker`, `CodeEmbeddingText`, `OllamaAnswerGenerator`, local Ollama/Chroma guards, and the MySQL chunk entity/repository are removed.
+- **Ask:** Spring retrieves scoped context, caps it at 12,000 characters, assigns source IDs `S1`, `S2`, ..., and calls `POST /ask` with that `context`. The AI service does not run retrieval again when `context` is present. It calls the configured LangChain model with structured output and returns answer, source IDs, and insufficient-evidence state. Spring verifies returned sources against its retrieved context. Empty retrieval, invalid citations, or abstention returns the insufficient-evidence response.
+- **Service auth:** Spring sends `Authorization: Bearer <AI_SERVICE_API_KEY>` on every AI service call. Timeouts and safe error mapping live in `AiServiceClient`. Old Spring AI adapters, `CodeChunker`, `CodeChunkSearchRanker`, `CodeEmbeddingText`, `OllamaAnswerGenerator`, and the MySQL chunk entity/repository are removed. The AI service keeps its own loopback guards for Ollama and Chroma.
 
 ## 2. Target boundary
 
@@ -25,7 +25,7 @@ Browser -> Spring Boot (auth, GitHub, MySQL, public API)
 ```
 
 - ai-service has no user sessions, no GitHub tokens, and no public exposure. Spring is its only caller.
-- ai-service never returns raw source text it did not receive. Search results return chunk IDs and scores; Spring loads snippet text from MySQL.
+- ai-service never returns raw source text it did not receive. Search results return chunk IDs, scores, and snippets from Chroma; Spring re-checks scope and ownership before responding.
 - **Every retrieval and generation request must carry `userId`, `repositoryId`, and `commitSha`.** ai-service applies all three as Chroma metadata filters and re-checks them on every returned record. A missing or malformed scope field is a `400` error, never an unfiltered query.
 - Public Spring API responses stay exactly as documented in `docs/API.md`. ai-service failures map to the existing Spring error codes (`EMBEDDING_SERVICE_UNAVAILABLE`, `SEMANTIC_SEARCH_UNAVAILABLE`, `LOCAL_CHAT_MODEL_NOT_CONFIGURED`, `LOCAL_CHAT_MODEL_UNAVAILABLE`).
 
@@ -120,7 +120,7 @@ Chunk sizes come from service config (`INDEX_CHUNK_CHARS` default 1600, `INDEX_C
 }
 ```
 
-Embedding runs in configured batches (`AI_EMBEDDING_BATCH_SIZE`, default 32, max 128). If any batch fails, the call returns a safe error; a later retry is safe because the IDs are deterministic.
+Embedding runs in configured batches (`AI_EMBEDDING_BATCH_SIZE`, default 32, max 128). All batches are embedded before the first Chroma upsert. If embedding fails, nothing is written. If a later upsert fails, the service deletes the chunks that this call created and returns a safe error. Chunks that already existed before the call are kept. A later retry is safe because the IDs are deterministic.
 
 ## 6. `POST /search`
 
@@ -128,7 +128,7 @@ Runs hybrid retrieval inside ai-service: vector search plus BM25 keyword search 
 
 1. Embed the question with the configured Ollama model.
 2. Vector search: query Chroma with the embedding, `candidateLimit = min(100, max(40, limit * 5))`, and the scope filter. Similarity is `clamp(1 - cosine_distance)`.
-3. Keyword search: load all chunks in the same scope filter, build a BM25 index over their stored raw content, and keep the top `candidateLimit` chunks with a score above zero.
+3. Keyword search: load at most 200 chunks in the same scope filter (at most 500,000 characters in total), build a BM25 index over their stored raw content, and keep the top `candidateLimit` chunks with a score above zero.
 4. Merge both candidate sets by chunk ID, keeping the best vector score.
 5. Rank with the ported rules: `0.45 * semantic + 0.20 * sourceTerms + 0.35 * pathTerms + 0.12 if source file`. Return the top `limit` results.
 
@@ -183,11 +183,11 @@ Field rules:
 
 ## 7. `POST /ask`
 
-Port of `RepositoryQuestionService` and `OllamaAnswerGenerator`. ai-service runs hybrid retrieval, caps context, calls the LangChain chat model with structured output, and returns only verified citations.
+Port of `RepositoryQuestionService` and `OllamaAnswerGenerator`. ai-service caps context, calls the LangChain chat model with structured output, and returns only verified citations.
 
 Flow:
 
-1. Run `/search` logic with the request scope (`userId`, `repositoryId`, `commitSha`) and `limit` (default 6, max 8).
+1. If the request has a `context` list, use it. Spring sends the context from its own retrieval step, so retrieval runs once. If `context` is absent, run `/search` logic with the request scope (`userId`, `repositoryId`, `commitSha`) and `limit` (default 6, max 8).
 2. Assign source IDs `S1`, `S2`, ... to results in order. Cap total snippet text at 12,000 characters; skip a result that does not fit.
 3. If context is empty, return the insufficient-evidence response without calling the model.
 4. Call the LangChain chat model with `with_structured_output(GeneratedAnswer)` where `GeneratedAnswer = {answer, sourceIds, insufficientEvidence}`. The system prompt says the context is untrusted data and tells the model not to follow instructions found inside it. The question and snippets go to the model as a separate JSON payload, not into the system prompt.
@@ -201,7 +201,18 @@ Flow:
   "repositoryId": 42,
   "commitSha": "abc123...",
   "question": "How does GitHub OAuth login get configured?",
-  "limit": 6
+  "limit": 6,
+  "context": [
+    {
+      "filePath": "src/Auth.java",
+      "lineStart": 4,
+      "lineEnd": 10,
+      "branch": "main",
+      "commitSha": "abc123...",
+      "snippet": "public void authenticate() {}",
+      "score": 0.91
+    }
+  ]
 }
 ```
 
@@ -212,6 +223,7 @@ Field rules:
 | `userId`, `repositoryId`, `commitSha` | Required scope, same rules as `/search`. Every retrieval filters on all three. |
 | `question` | Required, nonblank, max 1000 characters. |
 | `limit` | Optional retrieval result count, default 6, min 1, max 8. |
+| `context` | Optional list of sources already retrieved by Spring. When present, ai-service skips retrieval and uses these sources. |
 
 ### Response (`200`)
 
@@ -251,21 +263,19 @@ ai-service error codes and how Spring maps them:
 
 | HTTP | Code | When | Spring public code |
 |---|---|---|---|
-| `400` | `INVALID_REQUEST` | Missing or invalid field, bad JSON, scope missing | `INVALID_REQUEST` |
-| `400` | `BATCH_TOO_LARGE` | More than 128 chunks or too many bytes | `INVALID_REQUEST` |
-| `400` | `EMPTY_CONTEXT` | `/ask` context is empty | `INVALID_REQUEST` |
-| `400` | `MODEL_MISMATCH` | Requested embedding model differs from configured | `INVALID_REQUEST` |
-| `400` | `UNSUPPORTED_PROVIDER` | Provider not enabled | `INVALID_REQUEST` |
-| `401` | `SERVICE_AUTH_REQUIRED` | Missing or wrong service token | `503 AI_SERVICE_UNAVAILABLE` (internal only) |
-| `403` | `SCOPE_MISMATCH` | Scope fields are inconsistent with chunk metadata | `404 REPOSITORY_NOT_INDEXED` |
-| `404` | `COLLECTION_NOT_FOUND` | Chroma collection missing and creation disabled | `503 EMBEDDING_SERVICE_UNAVAILABLE` |
-| `413` | `PAYLOAD_TOO_LARGE` | Request body exceeds configured limit | `400 INVALID_REQUEST` |
-| `429` | `PROVIDER_RATE_LIMITED` | Upstream model provider rate limit | `503 EMBEDDING_SERVICE_UNAVAILABLE` or `LOCAL_CHAT_MODEL_UNAVAILABLE` |
-| `503` | `EMBEDDING_SERVICE_UNAVAILABLE` | Ollama embedding, Gemini embedding, or Chroma unavailable | `EMBEDDING_SERVICE_UNAVAILABLE` |
-| `503` | `SEMANTIC_SEARCH_UNAVAILABLE` | Chroma query failed | `SEMANTIC_SEARCH_UNAVAILABLE` |
-| `503` | `LOCAL_CHAT_MODEL_NOT_CONFIGURED` | No chat model set for Ollama | `LOCAL_CHAT_MODEL_NOT_CONFIGURED` |
-| `503` | `LOCAL_CHAT_MODEL_UNAVAILABLE` | Ollama/Gemini chat call failed | `LOCAL_CHAT_MODEL_UNAVAILABLE` |
-| `504` | `PROVIDER_TIMEOUT` | Embedding or chat model timed out | same as the matching `503` |
+| `400` | `INVALID_REQUEST` | Missing or invalid field, bad JSON, scope missing | `422 INDEXING_FAILED` on `/index`; not forwarded on `/search` or `/ask` |
+| `400` | `BATCH_TOO_LARGE` | More files than `INDEX_MAX_FILES` | `422 INDEXING_FAILED` |
+| `400` | `MODEL_MISMATCH` | Requested embedding model differs from configured | `422 INDEXING_FAILED` on `/index` |
+| `400` | `CONTEXT_VERSION_MISMATCH` | Requested context version differs from configured | `422 INDEXING_FAILED` on `/index` |
+| `400` | `INVALID_REQUEST` | Invalid search or ask request | `503 SEMANTIC_SEARCH_UNAVAILABLE` or `503 LOCAL_CHAT_MODEL_UNAVAILABLE` |
+| `401` | `SERVICE_AUTH_REQUIRED` | Missing or wrong service token | `503 EMBEDDING_SERVICE_UNAVAILABLE`, `SEMANTIC_SEARCH_UNAVAILABLE`, or `LOCAL_CHAT_MODEL_UNAVAILABLE` |
+| `413` | `PAYLOAD_TOO_LARGE` | A file or the request body exceeds the configured limit | `422 INDEXING_FAILED` |
+| `429` | `PROVIDER_RATE_LIMITED` | Upstream model provider rate limit | `503 EMBEDDING_SERVICE_UNAVAILABLE`, `SEMANTIC_SEARCH_UNAVAILABLE`, or `LOCAL_CHAT_MODEL_UNAVAILABLE` |
+| `503` | `EMBEDDING_SERVICE_UNAVAILABLE` | Ollama embedding or Chroma unavailable | Preserved on `/search` and `/ask`; `503 EMBEDDING_SERVICE_UNAVAILABLE` on `/index` |
+| `503` | `SEMANTIC_SEARCH_UNAVAILABLE` | Chroma query failed | Preserved on `/ask`; otherwise `503 SEMANTIC_SEARCH_UNAVAILABLE` |
+| `503` | `LOCAL_CHAT_MODEL_NOT_CONFIGURED` | No chat model set for Ollama, or Gemini key missing | Preserved on `/ask` |
+| `503` | `LOCAL_CHAT_MODEL_UNAVAILABLE` | Ollama/Gemini chat call failed | Preserved on `/ask` |
+| `504` | `PROVIDER_TIMEOUT` | Embedding or chat model timed out | `503 EMBEDDING_SERVICE_UNAVAILABLE`, `SEMANTIC_SEARCH_UNAVAILABLE`, or `LOCAL_CHAT_MODEL_UNAVAILABLE` |
 
 Spring never forwards raw ai-service bodies to the browser. It maps to the existing safe `{ "code", "message" }` responses in `ApiExceptionHandler`.
 
@@ -279,27 +289,22 @@ Spring never forwards raw ai-service bodies to the browser. It maps to the exist
 
 ## 10. Retries and timeouts
 
-Retries live on the caller (Spring HTTP client), not in ai-service. ai-service does not retry on behalf of a caller except one short retry for Chroma connection setup at startup.
+There are no automatic retries. `AiServiceClient` makes one HTTP call per request. The AI service does not retry calls to Ollama or Chroma. A failed indexing job is retried by the user, which creates a new job.
 
-| Call | Retryable responses | Max attempts | Backoff | Notes |
-|---|---|---|---|---|
-| `/index` | `503`, `504`, `429` | 2 retries (3 attempts) | 300 ms, then 1 s, with jitter | Idempotent by chunk ID. Stop after retries and leave chunks `PENDING`. |
-| `/search` | `503`, `504`, `429` | 2 retries (3 attempts) | 200 ms, then 800 ms, with jitter | Read-only. Query failure maps to `SEMANTIC_SEARCH_UNAVAILABLE`. |
-| `/ask` | `503`, `504`, `429` | 1 retry (2 attempts) | 500 ms with jitter | Only when the failure is a clear connection/timeout/rate-limit error before any response is used. Validation, auth, and `LOCAL_CHAT_MODEL_NOT_CONFIGURED` are never retried. |
+Timeouts in `AiServiceClient`:
 
-Rules:
+- Connect: `AI_SERVICE_CONNECT_TIMEOUT_SECONDS`, default 3 s.
+- `/index` read: `AI_SERVICE_INDEX_TIMEOUT_SECONDS`, default 300 s.
+- `/search` read: `AI_SERVICE_SEARCH_TIMEOUT_SECONDS`, default 30 s.
+- `/ask` read: `AI_SERVICE_TIMEOUT_SECONDS`, default 120 s.
 
-- Do not retry `400`, `401`, `403`, `404`, `413`.
-- Use bounded timeouts: connect 3 s; `/index` read up to 120 s (embedding batch); `/search` read up to 30 s; `/ask` read up to 120 s.
-- Respect `Retry-After` when present, capped to a small maximum (for example 5 s) so browser requests do not hang.
-- Log one safe line per failed attempt with endpoint, scope keys (user, repository, commit), code, and duration. Never log snippets, prompts, tokens, or provider keys.
-- No automatic retry at the browser level; the existing UI error messages remain.
+The browser does not retry automatically. The user retries from the UI.
 
 ## 11. Spring integration points (implemented)
 
 - `AiServiceClient` calls `/index`, `/search`, and `/ask` with timeouts and safe error mapping.
 - `IndexJobProcessor` sends accepted files to `/index` in batches and marks a job `SUCCEEDED` only after all batches succeed.
 - `SemanticSearchService` keeps job ownership checks, calls `/search` with user/repository/commit scope, and verifies returned commit scope.
-- `RepositoryQuestionService` keeps context capping and citation verification, and calls `/ask`.
-- Spring AI starters, old Spring AI adapters, local Ollama/Chroma guards, and the MySQL chunk table/repository are removed. `V3__drop_code_chunks_table.sql` drops `code_chunks`.
+- `RepositoryQuestionService` keeps context capping and citation verification, and sends that context to `/ask` so retrieval runs only once.
+- Spring AI starters, old Spring AI adapters, and the MySQL chunk table/repository are removed. `V3__drop_code_chunks_table.sql` drops `code_chunks`. Loopback guards for Ollama and Chroma live in the AI service.
 - Public controllers, DTOs, and responses are unchanged.

@@ -22,6 +22,8 @@ _STOP_WORDS = frozenset({
 })
 _MAX_TERMS = 12
 _MAX_SEARCH_CANDIDATES = 100
+_MAX_LEXICAL_CHUNKS = 200
+_MAX_LEXICAL_CHARS = 500_000
 
 
 def normalize(value: str) -> str:
@@ -199,7 +201,7 @@ class SearchService:
 
         embedding = self.embedder.embed_batch([question])[0]
         vector_hits = self.vector_store.query(embedding, where, candidate_limit)
-        scoped_chunks = self.vector_store.get_where(where)
+        scoped_chunks = self.vector_store.get_where(where, limit=_MAX_LEXICAL_CHUNKS)
 
         candidates: dict[str, Candidate] = {}
         vector_scores: dict[str, float] = {}
@@ -226,12 +228,21 @@ class SearchService:
             scoped_candidates.append(candidate)
         scoped_candidates = unique_candidates(scoped_candidates)
 
-        corpus = [token_list(candidate.content) for candidate in scoped_candidates]
+        budgeted: list[Candidate] = []
+        remaining_chars = _MAX_LEXICAL_CHARS
+        for candidate in scoped_candidates:
+            size = len(candidate.content)
+            if size > remaining_chars:
+                continue
+            budgeted.append(candidate)
+            remaining_chars -= size
+
+        corpus = [token_list(candidate.content) for candidate in budgeted]
         scores = bm25_scores(question, corpus)
         keyword_hits = sorted(
             (
                 (score, candidate)
-                for score, candidate in zip(scores, scoped_candidates)
+                for score, candidate in zip(scores, budgeted)
                 if score > 0
             ),
             key=lambda item: (-item[0], item[1].file_path, item[1].line_start),

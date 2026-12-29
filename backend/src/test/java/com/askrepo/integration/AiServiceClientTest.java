@@ -143,7 +143,7 @@ class AiServiceClientTest {
                 + "{\"sourceId\":\"S1\",\"filePath\":\"src/A.java\",\"lineStart\":1,\"lineEnd\":2,"
                 + "\"branch\":\"main\",\"commitSha\":\"sha\",\"snippet\":\"code\",\"score\":0.8}]}";
 
-        AiServiceClient.AskResult result = client().ask("123", 42, "sha", "q", 6);
+        AiServiceClient.AskResult result = client().ask("123", 42, "sha", "q", 6, List.of());
 
         assertThat(result.answer()).isEqualTo("OAuth is configured.");
         assertThat(result.insufficientEvidence()).isFalse();
@@ -154,17 +154,35 @@ class AiServiceClientTest {
     }
 
     @Test
-    void askPreservesSafeNotConfiguredCodeAndMapsOtherFailures() {
+    void askPreservesSafeCodesAndMapsOtherFailures() throws IOException {
         status = 503;
         responseBody = "{\"code\":\"LOCAL_CHAT_MODEL_NOT_CONFIGURED\"}";
-        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6))
+        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6, List.of()))
                 .isInstanceOf(RepositoryQuestionException.class)
                 .hasMessage("LOCAL_CHAT_MODEL_NOT_CONFIGURED");
 
+        responseBody = "{\"code\":\"EMBEDDING_SERVICE_UNAVAILABLE\"}";
+        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6, List.of()))
+                .isInstanceOf(RepositoryQuestionException.class)
+                .hasMessage("EMBEDDING_SERVICE_UNAVAILABLE");
+
+        responseBody = "{\"code\":\"SEMANTIC_SEARCH_UNAVAILABLE\"}";
+        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6, List.of()))
+                .isInstanceOf(RepositoryQuestionException.class)
+                .hasMessage("SEMANTIC_SEARCH_UNAVAILABLE");
+
         status = 504;
         responseBody = "{\"code\":\"PROVIDER_TIMEOUT\",\"message\":\"raw\"}";
-        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6))
+        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6, List.of()))
                 .isInstanceOf(RepositoryQuestionException.class)
                 .hasMessage("LOCAL_CHAT_MODEL_UNAVAILABLE");
+
+        List<AiServiceClient.AskContext> context = List.of(new AiServiceClient.AskContext(
+                "src/A.java", 1, 2, "main", "sha", "code", 0.8));
+        assertThatThrownBy(() -> client().ask("123", 42, "sha", "q", 6, context))
+                .isInstanceOf(RepositoryQuestionException.class);
+        JsonNode body = objectMapper.readTree(lastBody.get());
+        assertThat(body.path("context").get(0).path("filePath").asText()).isEqualTo("src/A.java");
+        assertThat(body.path("context").get(0).path("snippet").asText()).isEqualTo("code");
     }
 }

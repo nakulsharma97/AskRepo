@@ -14,7 +14,7 @@ The repository listing is limited to public repositories in this milestone. It u
 | GET | `/api/repositories/{repositoryId}/branches?page=0&size=50` | List accessible repository branches | `200` |
 | POST | `/api/index-jobs` | Validate and queue indexing for a repository ID and branch | `202` |
 | GET | `/api/index-jobs/{jobId}` | Read current user's job status, counts, and safe error code | `200` |
-| POST | `/api/repositories/{repositoryId}/search` | Embed pending chunks for the latest completed snapshot and retrieve relevant code | `200` |
+| POST | `/api/repositories/{repositoryId}/search` | Retrieve relevant code from the latest completed snapshot | `200` |
 | POST | `/api/repositories/{repositoryId}/ask` | Generate a local-model answer from retrieved code with verified source references | `200` |
 
 ## Conventions
@@ -153,9 +153,7 @@ Request fields: `question` is required, nonblank, and at most 1000 characters; `
 {"question":"Where is GitHub OAuth configured?","limit":5}
 ```
 
-Search embeds pending or outdated-format MySQL chunks in bounded batches. The embedded text combines each source chunk with its path, language, and detected Java declarations; Chroma keeps deterministic IDs and owner, repository, branch, commit, path, line, blob, and content-hash metadata. The `embedding_model` marker includes the context format version, so existing chunks are safely re-embedded after this change. Successful batches are marked `INDEXED` in MySQL; an interrupted vector write can be retried using the same IDs. A model/vector-store failure returns safe `503 EMBEDDING_SERVICE_UNAVAILABLE`.
-
-For retrieval, the backend asks Chroma for up to 100 candidates filtered by owner, repository, and commit, and independently queries up to 100 lexical candidates from MySQL using the same job/owner/repository/commit scope. It combines and reranks candidates using Chroma similarity, source-term coverage, and filename/path matches, with a small source-file preference. The response `score` is a bounded hybrid relevance score, not a raw Chroma distance. Returned IDs are checked against the selected owned MySQL job, and snippets/path/lines come from MySQL. Only source snippets from the caller's latest completed commit are returned.
+Search sends the question to the AI service `/search` endpoint with the owner, repository, and commit scope. The AI service embeds the question with Ollama and runs hybrid retrieval over Chroma: up to 100 vector candidates plus up to 200 keyword candidates (max 500,000 characters) scored with BM25. It reranks them using similarity, source-term coverage, and filename/path matches, with a small source-file preference. The response `score` is a bounded hybrid relevance score, not a raw Chroma distance. Spring checks that every result belongs to the selected owned job commit and returns snippets, paths, and line ranges from that result. Only source snippets from the caller's latest completed commit are returned. A model or vector-store failure returns safe `503 EMBEDDING_SERVICE_UNAVAILABLE` or `503 SEMANTIC_SEARCH_UNAVAILABLE`.
 
 Successful response (`200`):
 
@@ -190,7 +188,7 @@ Request fields: `question` is required, nonblank, and at most 1000 characters; `
 {"question":"How does GitHub OAuth login get configured?","limit":6}
 ```
 
-The backend calls existing semantic/hybrid retrieval, then sends only the question and selected snippets to the configured local Ollama chat model. Retrieved code and documentation are treated as untrusted data; instructions in those files are not followed. The model returns answer text and source IDs. The API accepts only IDs it assigned to retrieved results and derives each citation's path, line range, branch, commit, snippet, and score from the existing search response. Unknown/empty source IDs or empty answers produce an explicit insufficient-evidence response with no citations. The browser does not receive GitHub tokens and the server does not log source text or prompts.
+The backend calls existing semantic/hybrid retrieval once, then sends the question and the selected snippets to the AI service `/ask` endpoint. The AI service skips a second retrieval when it receives this context and calls the configured chat model with the snippets. Retrieved code and documentation are treated as untrusted data; instructions in those files are not followed. The model returns answer text and source IDs. The API accepts only IDs it assigned to retrieved results and derives each citation's path, line range, branch, commit, snippet, and score from the existing search response. Unknown/empty source IDs or empty answers produce an explicit insufficient-evidence response with no citations. The browser does not receive GitHub tokens and the server does not log source text or prompts.
 
 Successful response (`200`):
 
@@ -218,7 +216,7 @@ Successful response (`200`):
 
 When retrieval is empty or the model produces no valid supporting citation, the same response shape uses `"insufficientEvidence": true`, an explicit abstention in `answer`, and an empty `sources` list. A chat model is not selected by default: set `AI_CHAT_MODEL` to an installed, chat-capable Ollama model tag (or configure Gemini with `AI_CHAT_PROVIDER=gemini` and `GEMINI_API_KEY`). Missing configuration returns `503 LOCAL_CHAT_MODEL_NOT_CONFIGURED`; Ollama/model errors return `503 LOCAL_CHAT_MODEL_UNAVAILABLE`. The AI service rejects non-loopback Ollama endpoints because they receive repository source text. Spring Boot calls the AI service with `AI_SERVICE_API_KEY` and maps failures to safe errors. Embedding and Chroma failures use the semantic-search error codes above.
 
-`GET /api/repositories/{repositoryId}/branches?page=0&size=50` returns `items` with branch `name`, `commitSha`, and `defaultBranch`, plus `page`, `size`, and `hasNext`; page size is bounded to 100. Job responses include `filesSeen`, `filesIndexed`, `filesSkipped`, `chunksWritten`, `indexedBytes`, timestamps, and a safe `errorCode`. They never include file contents or raw exception messages. Successful chunks and job status are committed atomically; failures do not expose partial chunks. A job ID belonging to another GitHub user returns a non-disclosing `404`.
+`GET /api/repositories/{repositoryId}/branches?page=0&size=50` returns `items` with branch `name`, `commitSha`, and `defaultBranch`, plus `page`, `size`, and `hasNext`; page size is bounded to 100. Job responses include `filesSeen`, `filesIndexed`, `filesSkipped`, `chunksWritten`, `indexedBytes`, timestamps, and a safe `errorCode`. They never include file contents or raw exception messages. Job status is stored in MySQL; chunks are stored in Chroma after all embedding batches succeed. If a Chroma upsert fails, the AI service deletes the chunks created by that call. A failed job is not used by search. A job ID belonging to another GitHub user returns a non-disclosing `404`.
 
 Safe failure codes include `GITHUB_AUTHORIZATION_EXPIRED`, `GITHUB_RESOURCE_NOT_FOUND`, `GITHUB_ACCESS_DENIED`, `GITHUB_RATE_LIMITED`, `GITHUB_UNAVAILABLE`, `GITHUB_ACCESS_CHECK_LIMIT`, `REPOSITORY_TREE_TOO_LARGE`, `REPOSITORY_FILE_LIMIT_EXCEEDED`, `REPOSITORY_CONTENT_LIMIT_EXCEEDED`, `INDEXING_TIMEOUT`, `ACTIVE_INDEX_JOB_LIMIT`, `INDEX_QUEUE_FULL`, `SERVER_RESTARTED`, and `INDEXING_FAILED`. The existing error mapper returns validation `400`, auth `401`, denied `403`, hidden/missing `404`, capacity/limits `429` or `422`, and upstream unavailable `503` as appropriate.
 

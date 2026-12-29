@@ -5,7 +5,8 @@ from dataclasses import dataclass
 
 JAVA_DECLARATION = re.compile(
     r"\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)"
-    r"|\b([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[\w., ]+)?\s*\{"
+    r"|\b(?!(?:if|for|while|switch|catch|synchronized)\b)"
+    r"([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[\w., ]+)?\s*\{"
 )
 
 _LANGUAGE_BY_EXTENSION = {

@@ -21,8 +21,10 @@ export function indexFailureMessage(code) {
       return 'The server restarted before indexing finished. Start a new indexing job.'
     case 'EMBEDDING_SERVICE_UNAVAILABLE':
       return 'The local embedding service or vector store is unavailable. Start Ollama and Chroma, confirm the embedding model is installed, then retry indexing.'
+    case 'INDEXING_FAILED':
+      return 'The AI service rejected part of the repository content. Retry indexing. If it fails again, check the AI service logs.'
     default:
-      return 'Indexing did not complete. Check your GitHub connection and try again.'
+      return 'Indexing did not complete. Retry indexing. If it fails again, check the backend logs.'
   }
 }
 

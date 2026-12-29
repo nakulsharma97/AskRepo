@@ -95,6 +95,7 @@ class IndexingService:
                 ))
 
         batch_size = settings.embedding_batch_size
+        batches: list[tuple[int, int, list[list[float]]]] = []
         for start in range(0, len(ids), batch_size):
             end = start + batch_size
             batch_files = metadata_files[start:end]
@@ -103,12 +104,26 @@ class IndexingService:
                 for file_path, content in zip(batch_files, documents[start:end])
             ]
             embeddings = self.embedder.embed_batch(batch_embedding_texts)
-            self.vector_store.upsert(
-                ids=ids[start:end],
-                embeddings=embeddings,
-                documents=documents[start:end],
-                metadatas=metadatas[start:end],
-            )
+            batches.append((start, end, embeddings))
+
+        existing = self.vector_store.existing_ids(ids)
+        written: list[str] = []
+        try:
+            for start, end, embeddings in batches:
+                self.vector_store.upsert(
+                    ids=ids[start:end],
+                    embeddings=embeddings,
+                    documents=documents[start:end],
+                    metadatas=metadatas[start:end],
+                )
+                written.extend(item_id for item_id in ids[start:end] if item_id not in existing)
+        except Exception:
+            if written:
+                try:
+                    self.vector_store.delete(written)
+                except Exception:
+                    pass
+            raise
 
         return IndexResponse(
             indexedModel=f"{settings.embedding_model}+{settings.context_version}",

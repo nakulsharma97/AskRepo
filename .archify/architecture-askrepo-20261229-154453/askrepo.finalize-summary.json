@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\candidate.json",
+    "sha256": "868e136de805a24e6cdbd6abc1ad991fd8c15202f30a2f966fd96d6ab3e49220",
+    "bytes": 6712
+  },
+  "artifact": {
+    "path": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\askrepo.html",
+    "sha256": "48589c2dabd3a83ee4183b57c945367bfc34ab64cd9a4da8507dfa9518335aab",
+    "bytes": 766474
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\askrepo.finalize.json",
+    "summaryReceipt": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\askrepo.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\NAKULSHARMA\\Downloads\\RepoMind-main\\.archify\\architecture-askrepo-20261229-154453\\askrepo.browser-check.json"
+  },
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "timeout"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 13769
+}

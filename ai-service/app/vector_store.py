@@ -17,7 +17,11 @@ class VectorStore(Protocol):
 
     def query(self, embedding: list[float], where: dict, limit: int) -> list[dict[str, Any]]: ...
 
-    def get_where(self, where: dict) -> list[dict[str, Any]]: ...
+    def get_where(self, where: dict, limit: int | None = None) -> list[dict[str, Any]]: ...
+
+    def existing_ids(self, ids: list[str]) -> set[str]: ...
+
+    def delete(self, ids: list[str]) -> None: ...
 
 
 class ChromaVectorStore:
@@ -102,13 +106,38 @@ class ChromaVectorStore:
             })
         return hits
 
-    def get_where(self, where: dict) -> list[dict[str, Any]]:
+    def existing_ids(self, ids: list[str]) -> set[str]:
+        if not ids:
+            return set()
         collection = self._get_collection()
         try:
-            result = collection.get(
-                where=where,
-                include=["documents", "metadatas"],
-            )
+            result = collection.get(ids=ids, include=["metadatas"])
+        except Exception as exc:
+            raise ApiError(
+                503, "EMBEDDING_SERVICE_UNAVAILABLE",
+                "Vector store is unavailable.", True,
+            ) from exc
+        return set(result.get("ids") or [])
+
+    def delete(self, ids: list[str]) -> None:
+        if not ids:
+            return
+        collection = self._get_collection()
+        try:
+            collection.delete(ids=ids)
+        except Exception as exc:
+            raise ApiError(
+                503, "EMBEDDING_SERVICE_UNAVAILABLE",
+                "Vector store is unavailable.", True,
+            ) from exc
+
+    def get_where(self, where: dict, limit: int | None = None) -> list[dict[str, Any]]:
+        collection = self._get_collection()
+        try:
+            kwargs: dict[str, Any] = {"where": where, "include": ["documents", "metadatas"]}
+            if limit is not None:
+                kwargs["limit"] = limit
+            result = collection.get(**kwargs)
         except Exception as exc:
             raise ApiError(
                 503, "SEMANTIC_SEARCH_UNAVAILABLE",
